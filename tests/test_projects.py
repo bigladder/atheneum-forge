@@ -89,7 +89,6 @@ def test_update_lists_source_added_after_generation(tmp_path):
     assert "widget.cpp" in (project_dir / "src" / "CMakeLists.txt").read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, raises=KeyError, reason="Default update strategy 'txt' is not a strategy name")
 def test_update_of_file_without_listed_suffix_merges(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)

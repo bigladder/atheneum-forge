@@ -148,6 +148,14 @@ class GeneratedProject(ABC):
         if not configuration_file.is_file():
             raise FileNotFoundError(f'Config "{configuration_file}" is not a file.')
 
+    def _update_strategy(self, from_path: Path) -> str:
+        """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
+        strategies = self.manifest["update-strategies"]
+        for suffix in reversed(from_path.suffixes):
+            if suffix.lstrip(".") in strategies:
+                return strategies[suffix.lstrip(".")]
+        return strategies.get("", "text")
+
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
         from_path: Path,
@@ -351,10 +359,7 @@ class GeneratedCPP(GeneratedProject):
         self._check_directories(project_path)
         for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
             if f.to_path.resolve() not in self.do_not_update:
-                update_type = "txt"  # TODO: robustify default
-                for file_type in f.from_path.suffixes:
-                    if file_type.lstrip(".") in self.manifest["update-strategies"]:
-                        update_type = self.manifest["update-strategies"][file_type.lstrip(".")]
+                update_type = self._update_strategy(f.from_path)
                 copyright_text = (
                     core.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
@@ -379,7 +384,7 @@ class GeneratedCPP(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         None,
                         f.onetime,
                         dry_run,
@@ -449,7 +454,7 @@ class GeneratedPython(GeneratedProject):
                     f.from_path,
                     f.to_path,
                     "",
-                    self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                    self._update_strategy(f.from_path),
                     None,
                     f.onetime,
                     dry_run,
@@ -468,7 +473,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         None,
                         f.onetime,
                         dry_run,
@@ -486,7 +491,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         self.configuration,
                         f.onetime,
                         dry_run,
