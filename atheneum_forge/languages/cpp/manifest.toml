@@ -7,7 +7,7 @@ static = [
   {from="cmake/Findcodecov.cmake", to="cmake/."},
   {from="cmake/FindGcov.cmake", to="cmake/."},
   {from="cmake/FindLcov.cmake", to="cmake/."},
-  {from="cmake/llvm-cov-wrapper.cmake", to="cmake/."},
+  {from="cmake/llvm-cov-wrapper", to="cmake/."},
   {from=".clang-format", to="."},
   {from=".gitignore", to=".", onetime=true},
   {from=".github/*", to=".github/."},

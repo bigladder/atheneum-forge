@@ -25,6 +25,7 @@
   "cmake/get-git-hash.cmake": "e2fcc2811d3f31ab62009f72ccd47242fa03251445856fab08696d7ae5481b15",
   "cmake/git-versioning.cmake": "5a301af505c792b03e9bcb4485fe5db3d48cc3be153abf480b0fc1fe0dd9c2eb",
   "cmake/initialize-submodules.cmake": "2a266cd2574a8554aad71b5fa2d2f5a3b5719bd03cac803883d49cef8aa9d569",
+  "cmake/llvm-cov-wrapper": "63271738228f04db8798b1f4e4c9d25788c3fbf3bcf868a5e1b0e023db7427a5",
   "cmake/toolchain-windows.cmake": "ec3b463bf573136a40184dc93511a7b4651eb50059fd7d2ab2fdb9b2c4fd74c0",
   "doc/": "directory",
   "forge.toml": "51f5191497f6e3ec69ac09de0d7c24ed9e8eb394dcf218f29b505ecaedfeeb49",
