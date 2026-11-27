@@ -16,51 +16,13 @@ try:
     import tomllib
 except ImportError:
     import tomli as tomllib  # type: ignore [no-redef] # for Python <3.11
-from jinja2 import Environment, Template
+from jinja2 import Environment
 
 log = logging.getLogger("forge")
 
 UNDEFAULTED_PARAMETERS = {"project_name", "deps"}
 RECOGNIZED_SRC_DIRS = {"src", "include", "test", "app"}
-DEFAULT_LINE_COMMENTS_BY_EXT = {
-    "*.cpp": "// ",
-    "*.cpp.in": "// ",
-    "*.h": "// ",
-    "*.h.in": "// ",
-    "*.c": "// ",
-    "CMakeLists.txt": "# ",
-    "*.py": "# ",
-}
 LINE_COMMENTS_BY_EXT = defaultdict(lambda: "#", {".cpp": "//", ".h": "//", ".py": "#"})
-
-
-def render(template: str, config: dict) -> str:
-    """Render a template using the given data
-
-    Args:
-        template (str): Jinja2 template to render
-        config (dict): values to insert into template
-
-    Returns:
-        str: the rendered template
-    """
-    t = Template(template)
-    return t.render(config)
-
-
-def read_manifest(toml_str: str) -> dict:
-    """Read a TOML manifest from a string.
-
-    Args:
-        toml_str (str):
-
-    Returns:
-        dict: {
-        "static":[{"from": "path", "to": "path"},...],
-        "template":[{"from": "path", "to": "path"},...],
-    }
-    """
-    return tomllib.loads(toml_str)
 
 
 def build_path(starting_dir: Path, path_str: str) -> dict:
@@ -293,20 +255,6 @@ def read_toml(input_file: Path) -> dict:
         raise FileNotFoundError(f"{input_file} does not exist.")
 
 
-# def read_config(config: dict, parameters: dict, all_files: set | None = None) -> dict:
-#     """Mix defaults from manifest's parameters section into the configuration toml data.
-
-#     Args:
-#         config (dict):
-#         parameters (dict):
-#         all_files (set | None, optional):
-
-#     Returns:
-#         dict: _description_
-#     """
-#     return merge_defaults_into_config(config, parameters, all_files)
-
-
 def list_files_in(dir_path: Path) -> set:
     """List all files relative to a dir_path using relative path strings.
 
@@ -362,45 +310,6 @@ def setup_vendor(config: dict, target_directory: Path, dry_run: bool = False) ->
     return [{"dir": target_directory, "cmds": cmds}]
 
 
-def init_git_repo(target_directory: Path | str) -> list:
-    """
-    Return the list of commands required to initialize a git repo. See setup_vendor for structure.
-    """
-    return [
-        {
-            "dir": Path(target_directory),
-            "cmds": [
-                "git init --initial-branch=main",
-            ],
-        }
-    ]
-
-
-def init_pre_commit(target_directory: Path | str, type: str) -> list:
-    """
-    Return the list of commands required to initialize the pre-commit tool.
-    """
-    if type == "cpp":
-        return [
-            {
-                "dir": Path(target_directory),
-                "cmds": [
-                    "uvx pre-commit install",
-                ],
-            }
-        ]
-    elif type == "python":
-        return [
-            {
-                "dir": Path(target_directory),
-                "cmds": [
-                    "uv run pre-commit install",  # uv run syncs the venv first, so pre-commit gets installed
-                ],
-            }
-        ]
-    return []
-
-
 def run_commands(commands: list) -> list[str]:
     """
     Run a list of commands.
@@ -423,20 +332,6 @@ def run_commands(commands: list) -> list[str]:
             log.info(result.stdout)  # Only reached if success code (0) returned
             responses.append(result.stdout)
     return responses
-
-
-def gen_copyright(config: dict, copy_template: str, all_files: set[Path]) -> dict:
-    """
-    Generate copyright headers for the file tree.
-    """
-    copy = render(copy_template, config)
-    copy_lines = copy.splitlines()
-    result = {}
-    for file_name in all_files:
-        for match_str, prefix in DEFAULT_LINE_COMMENTS_BY_EXT.items():
-            if PurePath(file_name).match(match_str):
-                result[file_name] = list(map(lambda line: prefix + line, copy_lines))
-    return result
 
 
 def render_copyright_string(environment: Environment, config: dict, for_file: Path) -> str:
@@ -470,41 +365,3 @@ def prepend_copyright_to_copy(from_path, copyright_text):
             if not already_copyrighted:
                 f.write(copyright_text)
             f.write(contents)
-
-
-def update_copyright(file_content: str, copy_lines: list) -> str:
-    """
-    Update copyright for a file as lines, returning (possibly updated) content.
-    If the copy in the first N number of lines of file_content match the
-    copy lines substantially, then overwrite. Else, prepend.
-    """
-    file_lines = file_content.splitlines()
-    lines_match_substantially = True
-    for line_idx, cline in enumerate(copy_lines):
-        if line_idx < len(file_lines):
-            line = file_lines[line_idx]
-            if cline != line:
-                copy_items = cline.split()
-                existing_items = line.split()
-                if len(copy_items) > 1 and len(existing_items) > 1:
-                    if copy_items[1] != existing_items[1]:
-                        lines_match_substantially = False
-                        break
-                    if copy_items[0] != existing_items[0]:
-                        lines_match_substantially = False
-                        break
-                    continue
-                if len(copy_items) > 0 and len(existing_items) > 0:
-                    if copy_items[0] != existing_items[0]:
-                        lines_match_substantially = False
-                        break
-                    continue
-                lines_match_substantially = False
-                break
-    new_lines = []
-    new_lines.extend(copy_lines)
-    if lines_match_substantially:
-        new_lines.extend(file_lines[len(copy_lines) :])
-    else:
-        new_lines.extend(file_lines)
-    return "\n".join(new_lines)

@@ -2,6 +2,10 @@ import logging
 from datetime import datetime
 from pathlib import Path, PurePath
 
+try:
+    import tomllib
+except ImportError:
+    import tomli as tomllib  # type: ignore [no-redef, import-not-found] # for Python <3.11
 from jinja2 import Environment, FileSystemLoader
 
 from atheneum_forge import core
@@ -12,44 +16,6 @@ console_log = logging.getLogger("forge")
 def test_logging():
     """Test for handler compatibility."""
     console_log.info("Testing info logging.")
-
-
-def test_template():
-    config = {
-        "project_name": "Atheneum",
-    }
-    template = """
-cmake_minimum_required(VERSION 3.10) # required for gtest_discover_tests
-project({{ project_name | lower }}) # Replace
-    """
-    actual = core.render(template, config)
-    expected = """
-cmake_minimum_required(VERSION 3.10) # required for gtest_discover_tests
-project(atheneum) # Replace
-    """
-    assert actual == expected
-
-
-def test_read_manifest():
-    toml_str = """
-static = [
-  {from=".clang-format", to="."},
-  {from=".gitignore", to="."},
-]
-template = [
-  {from="CMakeLists.txt", to="."}
-]
-    """
-    data = core.read_manifest(toml_str)
-    assert len(data) > 0
-    assert "static" in data
-    assert "template" in data
-    for s in data["static"]:
-        assert "from" in s
-        assert "to" in s
-    for s in data["template"]:
-        assert "from" in s
-        assert "to" in s
 
 
 def test_create_config():
@@ -70,7 +36,7 @@ version_minor = {type="int:>=0", default=1}
 version_patch = {type="int:>=0", default=0}
 use_app = {type="bool", default=false}
     """
-    data = core.read_manifest(toml_str)
+    data = tomllib.loads(toml_str)
     actual = core.create_config_toml(data, "Atheneum")
     expected = """
 project_name = "Atheneum"
@@ -214,20 +180,6 @@ def test_derive_default_parameter_with_src_tree():
     assert actual == expected
 
 
-def test_init_git_repo():
-    dir = "/Users/frodo-baggins/projects/test-project/"
-    actual = core.init_git_repo(dir)
-    expected = [
-        {
-            "dir": PurePath(dir),
-            "cmds": [
-                "git init --initial-branch=main",
-            ],
-        }
-    ]
-    assert expected == actual
-
-
 def test_setup_vendor():
     dir = "/Users/frodo-baggins/projects/test-project/"
     tgt_dir = Path(dir)
@@ -333,82 +285,4 @@ int main(void) {
     core.prepend_copyright_to_copy(cpp_file, copyright_text)
     actual = cpp_file.read_text(encoding="utf-8")
     expected = file_content
-    assert actual == expected
-
-
-def test_update_copyright():
-    file_content = """
-// COPYRIGHT (C) 2024 US
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-    """.strip()
-    copy_lines = ["// COPYRIGHT (C) 2024 US"]
-    expected = file_content
-    actual = core.update_copyright(file_content, copy_lines)
-    print(f"EXPECT:\n{expected}")
-    print(f"ACTUAL:\n{actual}")
-    assert actual == expected
-
-    copy_lines = ["// COPYRIGHT (C) 2025 US"]
-    expected = """
-// COPYRIGHT (C) 2025 US
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-""".strip()
-    actual = core.update_copyright(file_content, copy_lines)
-    print(f"EXPECT:\n{expected}")
-    print(f"ACTUAL:\n{actual}")
-    assert actual == expected
-
-    file_content = """
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-    """.strip()
-    copy_lines = ["// COPYRIGHT (C) 2025 US"]
-    expected = """
-// COPYRIGHT (C) 2025 US
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-""".strip()
-    actual = core.update_copyright(file_content, copy_lines)
-    print(f"EXPECT:\n{expected}")
-    print(f"ACTUAL:\n{actual}")
-    assert actual == expected
-
-    file_content = ""
-    copy_lines = ["// COPYRIGHT (C) 2025 US"]
-    expected = "// COPYRIGHT (C) 2025 US"
-    actual = core.update_copyright(file_content, copy_lines)
-    assert actual == expected
-
-    file_content = """
-// Copyright is a lost concept.
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-    """.strip()
-    expected = """
-// COPYRIGHT (C) 2025 US
-// Copyright is a lost concept.
-#include <iostream>
-int main(void) {
-  std::cout << "Hello, World!";
-  return 0;
-}
-    """.strip()
-    actual = core.update_copyright(file_content, copy_lines)
     assert actual == expected
