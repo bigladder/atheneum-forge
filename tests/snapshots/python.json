@@ -3,7 +3,7 @@
   ".github/workflows/": "directory",
   ".github/workflows/build-and-test.yaml": "5f6314f0af3371a651844404e14555d20d8792a04c71113588840a88dff0367f",
   ".github/workflows/check-formatting.yaml": "62a9d0960e4e739cc01e11cb85df746255a3502b95d48638e31243fc5ebf7700",
-  ".gitignore": "d6b1def312e3bf172675880b0f5ec2f7fceeb6ef5787b12e5da999cadc305f85",
+  ".gitignore": "86858d8674beeeab67bef9da64d55dab62a7202a8d893a778177cf9de2a0950c",
   ".pre-commit-config.yaml": "8fe08ff9ce5759380bcb32df6bb3fc09f5e14aeca6890f221130de74008898d1",
   ".python-version": "02e735b3dfe1c32833eb550b7ff8ffa17f5f2bc3fa1e7bae61a8f5a3883ce398",
   ".vscode/": "directory",

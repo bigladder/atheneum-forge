@@ -9,8 +9,6 @@ dist/
 .ruff_cache/
 __pycache__/
 
-.vscode/
-
 .venv/
 venv/
 
