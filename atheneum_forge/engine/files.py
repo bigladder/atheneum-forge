@@ -92,22 +92,22 @@ def collect_source_files(source_directory: Path, target_directory: Path, file_di
 
 
 def list_files_in(dir_path: Path) -> set:
-    """List all files relative to a dir_path using relative path strings.
+    """List the paths under dir_path whose top-level entry name starts with a recognized source directory name.
+
+    Only matching top-level entries are descended into.
 
     Args:
         dir_path (Path): Input path
     Returns:
         set: A set of relative paths in string form
     """
-    result = set()
-    for item in dir_path.glob("**/*"):
-        candidate = str(item.relative_to(dir_path))
-        is_src = False
-        for dir_name in RECOGNIZED_SRC_DIRS:
-            if candidate.startswith(dir_name):
-                is_src = True
-                break
-        if not is_src:
+    result: set[str] = set()
+    if not dir_path.is_dir():
+        return result
+    for entry in dir_path.iterdir():
+        if not entry.name.startswith(tuple(RECOGNIZED_SRC_DIRS)):
             continue
-        result.add(str(item.relative_to(dir_path)))
+        result.add(str(entry.relative_to(dir_path)))
+        if entry.is_dir():
+            result.update(str(item.relative_to(dir_path)) for item in entry.glob("**/*"))
     return result
