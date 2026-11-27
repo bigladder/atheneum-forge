@@ -23,6 +23,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .engine import config as forge_config
 from .engine import files, merge, render, steps
+from .engine.manifest import FileDirective, load_manifest
 
 THIS_DIR = Path(__file__).resolve().parent
 DATA_DIR = (THIS_DIR / "languages").resolve()
@@ -84,13 +85,13 @@ class GeneratedProject(ABC):
         self.target_dir.mkdir(parents=True, exist_ok=True)
 
         path_manifest = self.source_data_dir / "manifest.toml"
-        self.manifest = forge_config.read_toml(path_manifest)
+        self.manifest = load_manifest(path_manifest)
         self.do_not_update: set[Path] = set()
 
         configuration_file = self.target_dir / FORGE_CONFIG
 
         # Set up the template environment with all the possible template-containing folders
-        template_files = files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
+        template_files = files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template)
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
             loader=FileSystemLoader(template_directories, encoding="utf-8"),
@@ -112,7 +113,9 @@ class GeneratedProject(ABC):
                     ]
                 )
         elif not configuration_file.exists() or force:  # Create or overwrite existing configuration
-            config_str = forge_config.create_config_toml(self.manifest, project_name)
+            config_str = forge_config.create_config_toml(
+                {"template-parameters": self.manifest.parameters, "deps": self.manifest.deps}, project_name
+            )
             with open(configuration_file, "w", encoding="utf-8") as fid:
                 fid.write(config_str)
             self._load_configuration(configuration_file)
@@ -148,7 +151,7 @@ class GeneratedProject(ABC):
         try:
             self.configuration = forge_config.merge_defaults_into_config(
                 forge_config.read_toml(configuration_file),
-                self.manifest["template-parameters"],
+                self.manifest.parameters,
                 files.list_files_in(self.target_dir),
             )
         except (TypeError, RuntimeError, FileNotFoundError) as err:
@@ -156,7 +159,7 @@ class GeneratedProject(ABC):
 
     def _update_strategy(self, from_path: Path) -> str:
         """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
-        strategies = self.manifest["update-strategies"]
+        strategies = self.manifest.update_strategies
         for suffix in reversed(from_path.suffixes):
             if suffix.lstrip(".") in strategies:
                 return strategies[suffix.lstrip(".")]
@@ -274,7 +277,7 @@ class GeneratedProject(ABC):
 
     def _toml_value(self, parameter: str, value: str) -> str:
         """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
-        data_type = str(self.manifest["template-parameters"][parameter].get("type", "str"))
+        data_type = str(self.manifest.parameters[parameter].get("type", "str"))
         typed_value: str | int | bool = value
         if data_type.startswith("int"):
             typed_value = int(value)
@@ -288,13 +291,11 @@ class GeneratedProject(ABC):
         """
         configuration_changes: dict[str, str] = {}
         for key, value in edits.items():
-            if key in self.manifest["template-parameters"] and not self.manifest["template-parameters"][key].get(
-                "private"
-            ):
+            if key in self.manifest.parameters and not self.manifest.parameters[key].get("private"):
                 configuration_changes[key] = value
             else:
                 logger.info("Values may be assigned to the following items:")
-                logger.info(list(self.manifest["template-parameters"].keys()))
+                logger.info(list(self.manifest.parameters.keys()))
         forge_config_file: Path = self.target_dir / FORGE_CONFIG
         if not forge_config_file.is_file():
             logger.info(f"No configuration file at {forge_config_file}; nothing to edit.")
@@ -351,7 +352,7 @@ class GeneratedCPP(GeneratedProject):
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template):
             if f.to_path.resolve() not in self.do_not_update:
                 update_type = self._update_strategy(f.from_path)
                 copyright_text = (
@@ -366,7 +367,7 @@ class GeneratedCPP(GeneratedProject):
                 )
             else:
                 logger.info(f"{f.to_path} ignored as per configuration instructions.")
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.static):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)
@@ -445,7 +446,7 @@ class GeneratedPython(GeneratedProject):
         for f in files.collect_source_files(
             self.source_data_dir,
             self.target_dir,
-            [{"from": "", "to": f"{underscore(self.configuration['project_name'])}"}],
+            [FileDirective(source="", to=underscore(self.configuration["project_name"]))],
         ):
             result.append(
                 self._process_single_file(
@@ -459,7 +460,7 @@ class GeneratedPython(GeneratedProject):
                 )
             )
         # TODO: Add __init__.py under project directory
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.static):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)
@@ -477,7 +478,7 @@ class GeneratedPython(GeneratedProject):
                         dry_run,
                     )
                 )
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)

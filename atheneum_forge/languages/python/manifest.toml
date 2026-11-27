@@ -1,3 +1,4 @@
+manifest_version = 1
 static = [
   {from="", to="test", onetime=true},
   {from=".gitignore", to=".", onetime=true},
@@ -22,11 +23,6 @@ version_patch = {type="int:>=0", default=0}
 name_of_copyright_holder = {type="str", default = "Big Ladder Software"}
 contact_email = {type="str", default = "info@bigladdersoftware.com"}
 SPDX_license_name = {type="str", default = "BSD-3-Clause"}
-[[deps]]
-[task.copyright]
-copy = """
-Copyright (c) {% if start_year is defined and start_year != year %}{{ start_year }} - {% endif %}{{ year }} Big Ladder Software, LLC.
-See the LICENSE.txt file for additional terms and conditions."""
 [update-strategies]
 toml = "dict"
 json = "dict"

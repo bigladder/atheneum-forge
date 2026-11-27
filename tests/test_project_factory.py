@@ -12,6 +12,7 @@ from subprocess import CalledProcessError
 from jinja2 import Environment, FileSystemLoader
 
 from atheneum_forge.engine import steps
+from atheneum_forge.engine.manifest import Manifest
 from atheneum_forge.project_factory import GeneratedCPP
 
 
@@ -21,7 +22,7 @@ def _bare_cpp(tmp_path, environment=None):
     project.target_dir = tmp_path
     project.environment = environment
     project.do_not_update = set()
-    project.manifest = {}
+    project.manifest = Manifest()
     return project
 
 
@@ -65,7 +66,7 @@ def test_is_git_repo_false_on_called_process_error(tmp_path, monkeypatch):
 def _config_project(tmp_path, text, parameters):
     (tmp_path / "forge.toml").write_text(text, encoding="utf-8")
     project = _bare_cpp(tmp_path)
-    project.manifest = {"template-parameters": parameters}
+    project.manifest = Manifest(parameters=parameters)
     return project, tmp_path / "forge.toml"
 
 
@@ -125,7 +126,7 @@ def test_edit_forge_config_preserves_lines_when_no_valid_edits(tmp_path):
 def test_edit_forge_config_no_file_is_noop(tmp_path):
     # With no forge.toml present, the call logs and returns without raising or creating a file.
     project = _bare_cpp(tmp_path)
-    project.manifest = {"template-parameters": {"start_year": {"type": "int"}}}
+    project.manifest = Manifest(parameters={"start_year": {"type": "int"}})
     project.edit_forge_config({"start_year": "2030"})
     assert not (tmp_path / "forge.toml").exists()
 

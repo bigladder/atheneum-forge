@@ -1,0 +1,218 @@
+# SPDX-FileCopyrightText: © 2025 Big Ladder Software <info@bigladdersoftware.com>
+# SPDX-License-Identifier: BSD-3-Clause
+
+"""Load a layer's manifest.toml and validate it against the manifest schema.
+
+Errors name the manifest file and the offending key, so they are addressed to the manifest's author.
+"""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import config as forge_config
+from . import merge
+
+MANIFEST_VERSION = 1
+PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enum"}
+PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
+DIRECTIVE_KEYS = {"from", "to", "oname", "onetime", "add_owner_copyright", "if"}
+DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
+TOP_LEVEL_KEYS = {"manifest_version", "static", "template", "template-parameters", "deps", "update-strategies"}
+
+
+class ManifestError(RuntimeError):
+    """A manifest does not conform to the manifest schema."""
+
+    def __init__(self, manifest_path: Path, key: str, problem: str):
+        super().__init__(f"{manifest_path}: {key}: {problem}")
+
+
+@dataclass(frozen=True)
+class FileDirective:
+    """One entry of a manifest's static or template list.
+
+    `source` is the manifest's `from` path, relative to the layer directory, and may end in a glob.
+    `to` is a directory relative to the project. `condition` names a bool parameter that must be true
+    for the file to be generated.
+    """
+
+    source: str
+    to: str
+    oname: str | None = None
+    onetime: bool = False
+    add_owner_copyright: bool = False
+    condition: str | None = None
+
+
+@dataclass
+class Manifest:
+    """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes."""
+
+    path: Path = Path()
+    version: int = MANIFEST_VERSION
+    static: list[FileDirective] = field(default_factory=list)
+    template: list[FileDirective] = field(default_factory=list)
+    parameters: dict[str, dict] = field(default_factory=dict)
+    deps: list[dict] = field(default_factory=list)
+    update_strategies: dict[str, str] = field(default_factory=dict)
+
+
+def load_manifest(manifest_path: Path) -> Manifest:
+    """Read and validate the manifest at manifest_path; source paths are checked against its directory."""
+    return parse_manifest(forge_config.read_toml(manifest_path), manifest_path)
+
+
+def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
+    """Validate manifest data read from manifest_path and build a Manifest from it."""
+    _check_keys(data, TOP_LEVEL_KEYS, manifest_path, "manifest")
+    version = data.get("manifest_version")
+    if version != MANIFEST_VERSION:
+        raise ManifestError(manifest_path, "manifest_version", f"must be {MANIFEST_VERSION}, found {version!r}")
+
+    parameters = _parse_parameters(data.get("template-parameters", {}), manifest_path)
+    source_dir = manifest_path.parent
+    return Manifest(
+        path=manifest_path,
+        version=version,
+        static=_parse_directives(data.get("static", []), "static", parameters, source_dir, manifest_path),
+        template=_parse_directives(data.get("template", []), "template", parameters, source_dir, manifest_path),
+        parameters=parameters,
+        deps=_parse_deps(data.get("deps", []), manifest_path),
+        update_strategies=_parse_update_strategies(data.get("update-strategies", {}), manifest_path),
+    )
+
+
+def _check_keys(table: Any, allowed: set[str], manifest_path: Path, key: str) -> None:
+    if not isinstance(table, dict):
+        raise ManifestError(manifest_path, key, "must be a table")
+    unknown = sorted(set(table) - allowed)
+    if unknown:
+        raise ManifestError(manifest_path, key, f"unknown keys {unknown}; allowed keys are {sorted(allowed)}")
+
+
+def _check_type(value: Any, expected: type, manifest_path: Path, key: str) -> None:
+    if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+        raise ManifestError(manifest_path, key, f"must be of type {expected.__name__}, found {value!r}")
+
+
+def _parse_parameters(tables: Any, manifest_path: Path) -> dict[str, dict]:
+    _check_keys(tables, set(tables) if isinstance(tables, dict) else set(), manifest_path, "template-parameters")
+    for name, table in tables.items():
+        key = f"template-parameters.{name}"
+        _check_keys(table, PARAMETER_KEYS, manifest_path, key)
+        data_type = table.get("type")
+        if data_type not in PARAMETER_TYPES:
+            raise ManifestError(manifest_path, f"{key}.type", f"must be one of {sorted(PARAMETER_TYPES)}")
+        for flag in ("required", "private"):
+            if flag in table:
+                _check_type(table[flag], bool, manifest_path, f"{key}.{flag}")
+        if data_type == "enum":
+            options = table.get("options")
+            if not isinstance(options, list) or not options or not all(isinstance(o, str) for o in options):
+                raise ManifestError(manifest_path, f"{key}.options", "must be a non-empty list of strings")
+        elif "options" in table:
+            raise ManifestError(manifest_path, f"{key}.options", "is allowed only for enum parameters")
+        if "default" in table:
+            _check_default(name, table, tables, manifest_path)
+    return tables
+
+
+def _check_default(name: str, table: dict, tables: dict, manifest_path: Path) -> None:
+    key = f"template-parameters.{name}.default"
+    default = table["default"]
+    data_type = table["type"]
+    if isinstance(default, str) and default.startswith("parameter:"):
+        referenced = default.removeprefix("parameter:")
+        if referenced not in tables or "default" not in tables[referenced]:
+            raise ManifestError(
+                manifest_path, key, f"refers to {referenced!r}, which is not a parameter with a default"
+            )
+        return
+    if data_type.startswith("int"):
+        if default == "current_year()":
+            return
+        _check_type(default, int, manifest_path, key)
+        if data_type == "int:>=0" and default < 0:
+            raise ManifestError(manifest_path, key, f"must be at least 0, found {default}")
+    elif data_type == "bool":
+        _check_type(default, bool, manifest_path, key)
+    else:
+        _check_type(default, str, manifest_path, key)
+        if data_type == "enum" and default not in table["options"]:
+            raise ManifestError(manifest_path, key, f"must be one of the options {table['options']}")
+
+
+def _parse_directives(
+    entries: Any, list_name: str, parameters: dict[str, dict], source_dir: Path, manifest_path: Path
+) -> list[FileDirective]:
+    if not isinstance(entries, list):
+        raise ManifestError(manifest_path, list_name, "must be a list of tables")
+    directives = []
+    for index, entry in enumerate(entries):
+        key = f"{list_name}[{index}]"
+        _check_keys(entry, DIRECTIVE_KEYS, manifest_path, key)
+        for required in ("from", "to"):
+            if required not in entry:
+                raise ManifestError(manifest_path, f"{key}.{required}", "is required")
+            _check_type(entry[required], str, manifest_path, f"{key}.{required}")
+        if "oname" in entry:
+            _check_type(entry["oname"], str, manifest_path, f"{key}.oname")
+        for flag in ("onetime", "add_owner_copyright"):
+            if flag in entry:
+                _check_type(entry[flag], bool, manifest_path, f"{key}.{flag}")
+        if "*" in entry["to"]:
+            raise ManifestError(manifest_path, f"{key}.to", "must be a directory, not a glob")
+        condition = entry.get("if")
+        if condition is not None and parameters.get(condition, {}).get("type") != "bool":
+            raise ManifestError(manifest_path, f"{key}.if", f"{condition!r} is not a bool parameter")
+        _check_source_exists(entry["from"], source_dir, manifest_path, f"{key}.from")
+        directives.append(
+            FileDirective(
+                source=entry["from"],
+                to=entry["to"],
+                oname=entry.get("oname"),
+                onetime=entry.get("onetime", False),
+                add_owner_copyright=entry.get("add_owner_copyright", False),
+                condition=condition,
+            )
+        )
+    return directives
+
+
+def _check_source_exists(source: str, source_dir: Path, manifest_path: Path, key: str) -> None:
+    fixed: list[str] = []
+    for piece in source.split("/"):
+        if "*" in piece:
+            break
+        fixed.append(piece)
+    path = source_dir.joinpath(*fixed)
+    if not path.exists():
+        raise ManifestError(manifest_path, key, f"{path} does not exist")
+
+
+def _parse_deps(entries: Any, manifest_path: Path) -> list[dict]:
+    if not isinstance(entries, list):
+        raise ManifestError(manifest_path, "deps", "must be an array of tables")
+    for index, entry in enumerate(entries):
+        key = f"deps[{index}]"
+        _check_keys(entry, DEPENDENCY_KEYS, manifest_path, key)
+        for required in ("name", "git_url", "git_checkout"):
+            if required not in entry:
+                raise ManifestError(manifest_path, f"{key}.{required}", "is required")
+            _check_type(entry[required], str, manifest_path, f"{key}.{required}")
+        if "add_to_cmake" in entry:
+            _check_type(entry["add_to_cmake"], bool, manifest_path, f"{key}.add_to_cmake")
+        if "link_library_spec" in entry:
+            _check_type(entry["link_library_spec"], str, manifest_path, f"{key}.link_library_spec")
+    return entries
+
+
+def _parse_update_strategies(table: Any, manifest_path: Path) -> dict[str, str]:
+    _check_keys(table, set(table) if isinstance(table, dict) else set(), manifest_path, "update-strategies")
+    for suffix, strategy in table.items():
+        if strategy not in merge.strategies:
+            raise ManifestError(
+                manifest_path, f"update-strategies.{suffix}", f"must be one of {sorted(merge.strategies)}"
+            )
+    return table
