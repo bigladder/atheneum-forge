@@ -12,7 +12,8 @@ dependencies = [
     "tomli-w>=1.1.0,<2",
     "pyyaml>=6.0.0",
     "yamlcore",
-    "textual"
+    "textual",
+    "toml"
 ]
 
 [project.scripts]
