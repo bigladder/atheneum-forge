@@ -157,6 +157,10 @@ class GeneratedProject(ABC):
         except (TypeError, RuntimeError, FileNotFoundError) as err:
             raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
 
+    def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
+        """Return the directives whose condition parameter, if any, is true in the configuration."""
+        return [d for d in directives if d.condition is None or self.configuration[d.condition]]
+
     def _update_strategy(self, from_path: Path) -> str:
         """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
         strategies = self.manifest.update_strategies
@@ -352,7 +356,9 @@ class GeneratedCPP(GeneratedProject):
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template):
+        for f in files.collect_source_files(
+            self.source_data_dir, self.target_dir, self._wanted(self.manifest.template)
+        ):
             if f.to_path.resolve() not in self.do_not_update:
                 update_type = self._update_strategy(f.from_path)
                 copyright_text = (
@@ -367,7 +373,7 @@ class GeneratedCPP(GeneratedProject):
                 )
             else:
                 logger.info(f"{f.to_path} ignored as per configuration instructions.")
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.static):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.static)):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)
@@ -460,7 +466,7 @@ class GeneratedPython(GeneratedProject):
                 )
             )
         # TODO: Add __init__.py under project directory
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.static):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.static)):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)
@@ -478,7 +484,9 @@ class GeneratedPython(GeneratedProject):
                         dry_run,
                     )
                 )
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template):
+        for f in files.collect_source_files(
+            self.source_data_dir, self.target_dir, self._wanted(self.manifest.template)
+        ):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)

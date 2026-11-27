@@ -113,6 +113,20 @@ def test_rerun_leaves_skipped_file_untouched(tmp_path):
     assert clang_tidy.read_text(encoding="utf-8") == "Checks: '-*'\n"
 
 
+def test_file_with_condition_follows_its_setting(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    assert not (project_dir / "app" / "CMakeLists.txt").exists()
+    config_file = project_dir / "forge.toml"
+    config_file.write_text(
+        config_file.read_text(encoding="utf-8").replace("# use_app = false", "use_app = true"), encoding="utf-8"
+    )
+
+    _rerun_cpp(project_dir)
+
+    assert (project_dir / "app" / "CMakeLists.txt").exists()
+
+
 def test_rerun_with_unchanged_config_changes_nothing(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)
