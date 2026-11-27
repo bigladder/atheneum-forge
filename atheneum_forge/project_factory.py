@@ -19,7 +19,7 @@ from enum import Enum
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from jinja2 import Environment, FileSystemLoader
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from . import core, update
 
@@ -92,7 +92,9 @@ class GeneratedProject(ABC):
         template_files = core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
-            loader=FileSystemLoader(template_directories, encoding="utf-8"), keep_trailing_newline=True
+            loader=FileSystemLoader(template_directories, encoding="utf-8"),
+            keep_trailing_newline=True,
+            undefined=StrictUndefined,
         )
 
         if not project_name:  # Assume configuration toml exists, find name there
@@ -101,7 +103,7 @@ class GeneratedProject(ABC):
                     f"No project name given and no existing configuration exists at path {project_path}"
                 )
             else:
-                self.configuration = core.read_toml(configuration_file)
+                self._load_configuration(configuration_file)
                 self.do_not_update = set(
                     [
                         Path(self.target_dir, exclude_file).resolve()
@@ -112,15 +114,7 @@ class GeneratedProject(ABC):
             config_str = core.create_config_toml(self.manifest, project_name)
             with open(configuration_file, "w", encoding="utf-8") as fid:
                 fid.write(config_str)
-
-            target_files: set[Path] = core.list_files_in(self.target_dir)
-            try:
-                # Read the created file back into a member dictionary
-                self.configuration = core.merge_defaults_into_config(
-                    core.read_toml(configuration_file), self.manifest["template-parameters"], target_files
-                )
-            except (TypeError, RuntimeError, FileNotFoundError):
-                raise RuntimeError("Error while processing config file.")
+            self._load_configuration(configuration_file)
         else:
             logger.info(f'{configuration_file}" already exists. Use [red]--force[/red] to overwrite.')
             raise RuntimeError(f'{configuration_file}" already exists. Use --force to overwrite.')
@@ -147,6 +141,17 @@ class GeneratedProject(ABC):
             raise FileNotFoundError(f'Config file "{configuration_file}" doesn\'t exist.')
         if not configuration_file.is_file():
             raise FileNotFoundError(f'Config "{configuration_file}" is not a file.')
+
+    def _load_configuration(self, configuration_file: Path) -> None:
+        """Read the configuration file and complete it with manifest defaults and parameters derived from the tree."""
+        try:
+            self.configuration = core.merge_defaults_into_config(
+                core.read_toml(configuration_file),
+                self.manifest["template-parameters"],
+                core.list_files_in(self.target_dir),
+            )
+        except (TypeError, RuntimeError, FileNotFoundError) as err:
+            raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
 
     def _update_strategy(self, from_path: Path) -> str:
         """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
@@ -437,7 +442,11 @@ class GeneratedPython(GeneratedProject):
 
         super().__init__(project_path, project_name, force)
 
-        self.configuration["package_name"] = f"{underscore(self.configuration['project_name'])}"
+    @override
+    def _load_configuration(self, configuration_file: Path) -> None:
+        """Load the configuration and derive the package name from the project name."""
+        super()._load_configuration(configuration_file)
+        self.configuration["package_name"] = underscore(self.configuration["project_name"])
 
     def generate(self, project_path: Path, dry_run: bool = False) -> list[str]:
         """_summary_"""

@@ -20,7 +20,7 @@ from jinja2 import Environment
 
 log = logging.getLogger("forge")
 
-UNDEFAULTED_PARAMETERS = {"project_name", "deps"}
+UNDEFAULTED_PARAMETERS = {"project_name", "deps", "skip"}
 RECOGNIZED_SRC_DIRS = {"src", "include", "test", "app"}
 LINE_COMMENTS_BY_EXT = defaultdict(lambda: "#", {".cpp": "//", ".h": "//", ".py": "#"})
 
@@ -147,7 +147,7 @@ def derive_default_parameter(defaults: dict, key: str, all_files: set | None = N
 def create_config_toml(manifest: dict, project_name: str, all_files: set | None = None) -> str:
     """Create config TOML data from the given manifest."""
     params = manifest.get("template-parameters", {})
-    params["project_name"] = {type: "str", "required": True, "default": project_name}
+    params["project_name"] = {"type": "str", "required": True, "default": project_name}
     configuration_entries = []
     for p in sorted(params.keys()):
         is_private = params[p].get("private", False)

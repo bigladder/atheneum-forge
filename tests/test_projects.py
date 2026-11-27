@@ -78,7 +78,6 @@ def test_generated_tree_matches_snapshot(tmp_path, layer, generate):
 # --- running forge again on an existing project ------------------------------
 
 
-@pytest.mark.xfail(strict=True, reason="Reopened configuration lacks manifest defaults, so file globs are empty")
 def test_update_lists_source_added_after_generation(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)
@@ -100,7 +99,19 @@ def test_update_of_file_without_listed_suffix_merges(tmp_path):
     assert "# local addition" in clang_tidy.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(strict=True, reason="Reopened configuration lacks defaults; templates render blanks and merge")
+def test_rerun_leaves_skipped_file_untouched(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    config_file = project_dir / "forge.toml"
+    config_file.write_text('skip = [".clang-tidy"]\n' + config_file.read_text(encoding="utf-8"), encoding="utf-8")
+    clang_tidy = project_dir / ".clang-tidy"
+    clang_tidy.write_text("Checks: '-*'\n", encoding="utf-8")
+
+    _rerun_cpp(project_dir)
+
+    assert clang_tidy.read_text(encoding="utf-8") == "Checks: '-*'\n"
+
+
 def test_rerun_with_unchanged_config_changes_nothing(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)
