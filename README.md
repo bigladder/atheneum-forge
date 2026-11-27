@@ -68,11 +68,13 @@ Files within the folder structure that must be customized (e.g. with the project
 
 **manifest.toml**: provides parameters and indications of how files in the template repository should be used
 
-The manifest is a complete description of every file that comprises a project scaffold. Its sections are:
-* _static_: a list of files or directories to be copied directly
-* _template_: a list of files that will be modified before copying
+The manifest is a complete description of every file that comprises a project scaffold. It is validated when it is loaded, and errors name the manifest file and the key. Its sections are:
+* _manifest_version_: the version of the manifest format, currently 1
+* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `onetime` (create the file only if it does not exist), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
 * _template-parameters_: a list of substitution parameters for the templates
 * _deps_: a set of dictionaries describing submodule dependencies
+
+The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
 
 
 TODO: Format of manifest, to/from options, extra keywords

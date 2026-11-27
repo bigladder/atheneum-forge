@@ -14,7 +14,7 @@ def _manifest(tmp_path: Path, **tables: Any) -> dict:
     (tmp_path / "LICENSE.txt").write_text("license\n", encoding="utf-8")
     data: dict = {
         "manifest_version": 1,
-        "static": [{"from": "LICENSE.txt", "to": "."}],
+        "files": [{"from": "LICENSE.txt", "to": "."}],
         "template-parameters": {"use_app": {"type": "bool", "default": False}},
     }
     data.update(tables)
@@ -30,21 +30,28 @@ def _error(tmp_path: Path, data: dict) -> str:
 @pytest.mark.parametrize("layer", ["cpp", "python"])
 def test_shipped_manifests_are_valid(layer):
     manifest = load_manifest(LANGUAGES_DIR / layer / "manifest.toml")
-    assert manifest.static
-    assert manifest.template
+    assert manifest.files
 
 
 def test_directives_become_file_directives(tmp_path):
-    data = _manifest(tmp_path, template=[{"from": "LICENSE.txt", "to": ".", "oname": "L.txt", "if": "use_app"}])
+    data = _manifest(
+        tmp_path,
+        files=[
+            {"from": "LICENSE.txt", "to": "."},
+            {"from": "LICENSE.txt", "to": ".", "oname": "L.txt", "if": "use_app"},
+        ],
+    )
     manifest = parse_manifest(data, tmp_path / "manifest.toml")
-    assert manifest.static == [FileDirective(source="LICENSE.txt", to=".")]
-    assert manifest.template == [FileDirective(source="LICENSE.txt", to=".", oname="L.txt", condition="use_app")]
+    assert manifest.files == [
+        FileDirective(source="LICENSE.txt", to="."),
+        FileDirective(source="LICENSE.txt", to=".", oname="L.txt", condition="use_app"),
+    ]
 
 
 def test_error_names_manifest_and_key(tmp_path):
-    message = _error(tmp_path, _manifest(tmp_path, static=[{"from": "LICENSE.txt", "to": ".", "onetim": True}]))
+    message = _error(tmp_path, _manifest(tmp_path, files=[{"from": "LICENSE.txt", "to": ".", "onetim": True}]))
     assert str(tmp_path / "manifest.toml") in message
-    assert "static[0]" in message
+    assert "files[0]" in message
     assert "onetim" in message
 
 
@@ -53,12 +60,12 @@ def test_error_names_manifest_and_key(tmp_path):
     [
         ({"manifest_version": 2}, "manifest_version"),
         ({"tasks": {}}, "manifest"),
-        ({"static": [{"to": "."}]}, "static[0].from"),
-        ({"static": [{"from": "missing.txt", "to": "."}]}, "static[0].from"),
-        ({"static": [{"from": "missing/*.txt", "to": "."}]}, "static[0].from"),
-        ({"static": [{"from": "LICENSE.txt", "to": "*.txt"}]}, "static[0].to"),
-        ({"static": [{"from": "LICENSE.txt", "to": ".", "onetime": "yes"}]}, "static[0].onetime"),
-        ({"template": [{"from": "LICENSE.txt", "to": ".", "if": "use_ap"}]}, "template[0].if"),
+        ({"files": [{"to": "."}]}, "files[0].from"),
+        ({"files": [{"from": "missing.txt", "to": "."}]}, "files[0].from"),
+        ({"files": [{"from": "missing/*.txt", "to": "."}]}, "files[0].from"),
+        ({"files": [{"from": "LICENSE.txt", "to": "*.txt"}]}, "files[0].to"),
+        ({"files": [{"from": "LICENSE.txt", "to": ".", "onetime": "yes"}]}, "files[0].onetime"),
+        ({"files": [{"from": "LICENSE.txt", "to": ".", "if": "use_ap"}]}, "files[0].if"),
         ({"template-parameters": {"n": {"type": "float"}}}, "template-parameters.n.type"),
         ({"template-parameters": {"n": {"type": "int", "default": "3"}}}, "template-parameters.n.default"),
         ({"template-parameters": {"n": {"type": "int:>=0", "default": -1}}}, "template-parameters.n.default"),
@@ -77,7 +84,7 @@ def test_glob_source_and_derived_defaults_are_accepted(tmp_path):
     (tmp_path / "cmake").mkdir()
     data = _manifest(
         tmp_path,
-        static=[{"from": "cmake/*.cmake", "to": "cmake/."}],
+        files=[{"from": "cmake/*.cmake", "to": "cmake/."}],
         **{
             "template-parameters": {
                 "year": {"type": "int:year", "default": "current_year()"},
@@ -87,4 +94,4 @@ def test_glob_source_and_derived_defaults_are_accepted(tmp_path):
         },
     )
     manifest = parse_manifest(data, tmp_path / "manifest.toml")
-    assert manifest.static == [FileDirective(source="cmake/*.cmake", to="cmake/.")]
+    assert manifest.files == [FileDirective(source="cmake/*.cmake", to="cmake/.")]

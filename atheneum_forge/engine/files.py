@@ -31,12 +31,28 @@ def build_path(starting_dir: Path, path_str: str) -> dict:
     return {"path": result, "glob": None if not glob else glob}
 
 
+TEMPLATE_SUFFIX = ".j2"
+
+
 @dataclass
 class ProjectFile:
+    """A source file or directory and the project path it generates; `template` marks a Jinja template."""
+
     from_path: Path
     to_path: Path
     onetime: bool
     add_owner_copyright: bool
+    template: bool = False
+
+
+def is_template(source_path: Path) -> bool:
+    """Return whether a source path names a Jinja template, which is marked by the .j2 suffix."""
+    return source_path.suffix == TEMPLATE_SUFFIX
+
+
+def output_name(source_path: Path) -> str:
+    """Return the generated file name for a source file: a template's name loses its .j2 suffix."""
+    return source_path.stem if is_template(source_path) else source_path.name
 
 
 def collect_source_files(
@@ -79,8 +95,8 @@ def collect_source_files(
                 to_name = to_path / f.oname
             else:
                 # Single file output, same name
-                to_name = to_path / from_path.name
-            project_files.append(ProjectFile(from_path, to_name, onetime, add_owner_copyright))
+                to_name = to_path / output_name(from_path)
+            project_files.append(ProjectFile(from_path, to_name, onetime, add_owner_copyright, is_template(from_path)))
         else:
             if not to_path.exists():
                 to_path.mkdir(parents=True, exist_ok=True)
@@ -88,7 +104,9 @@ def collect_source_files(
             for fpath in from_path.glob(glob):
                 if fpath.is_dir():
                     continue
-                project_files.append(ProjectFile(fpath, to_path / fpath.name, onetime, add_owner_copyright))
+                project_files.append(
+                    ProjectFile(fpath, to_path / output_name(fpath), onetime, add_owner_copyright, is_template(fpath))
+                )
     return project_files
 
 

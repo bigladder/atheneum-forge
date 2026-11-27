@@ -92,7 +92,11 @@ class GeneratedProject(ABC):
         configuration_file = self.target_dir / FORGE_CONFIG
 
         # Set up the template environment with all the possible template-containing folders
-        template_files = files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.template)
+        template_files = [
+            f
+            for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.files)
+            if f.template
+        ]
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
             loader=FileSystemLoader(template_directories, encoding="utf-8"),
@@ -161,6 +165,31 @@ class GeneratedProject(ABC):
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
         """Return the directives whose condition parameter, if any, is true in the configuration."""
         return [d for d in directives if d.condition is None or self.configuration[d.condition]]
+
+    def _generate_files(self, directives: list[FileDirective], dry_run: bool) -> list[str]:
+        """Generate the files of the wanted directives, rendering templates and copying other files."""
+        result: list[str] = []
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(directives)):
+            if f.to_path.resolve() in self.do_not_update:
+                logger.info(f"{f.to_path} ignored as per configuration instructions.")
+                continue
+            copyright_text = (
+                render.render_copyright_string(self.environment, self.configuration, f.to_path)
+                if f.add_owner_copyright
+                else ""
+            )
+            result.append(
+                self._process_single_file(
+                    f.from_path,
+                    f.to_path,
+                    copyright_text,
+                    file_type_for(f.from_path).strategy,
+                    self.configuration if f.template else None,
+                    f.onetime,
+                    dry_run,
+                )
+            )
+        return result
 
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
@@ -349,44 +378,7 @@ class GeneratedCPP(GeneratedProject):
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        for f in files.collect_source_files(
-            self.source_data_dir, self.target_dir, self._wanted(self.manifest.template)
-        ):
-            if f.to_path.resolve() not in self.do_not_update:
-                update_type = file_type_for(f.from_path).strategy
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path, f.to_path, copyright_text, update_type, self.configuration, f.onetime, dry_run
-                    )
-                )
-            else:
-                logger.info(f"{f.to_path} ignored as per configuration instructions.")
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.static)):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        file_type_for(f.from_path).strategy,
-                        None,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
-            else:
-                logger.info(f"{f.to_path} ignored as per configuration instructions.")
-
+        result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
 
     @override
@@ -459,44 +451,7 @@ class GeneratedPython(GeneratedProject):
                 )
             )
         # TODO: Add __init__.py under project directory
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.static)):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        file_type_for(f.from_path).strategy,
-                        None,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
-        for f in files.collect_source_files(
-            self.source_data_dir, self.target_dir, self._wanted(self.manifest.template)
-        ):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        file_type_for(f.from_path).strategy,
-                        self.configuration,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
+        result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
 
     @override

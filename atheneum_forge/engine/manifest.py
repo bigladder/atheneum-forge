@@ -17,7 +17,7 @@ PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enu
 PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
 DIRECTIVE_KEYS = {"from", "to", "oname", "onetime", "add_owner_copyright", "if"}
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
-TOP_LEVEL_KEYS = {"manifest_version", "static", "template", "template-parameters", "deps"}
+TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps"}
 
 
 class ManifestError(RuntimeError):
@@ -29,7 +29,7 @@ class ManifestError(RuntimeError):
 
 @dataclass(frozen=True)
 class FileDirective:
-    """One entry of a manifest's static or template list.
+    """One entry of a manifest's files list.
 
     `source` is the manifest's `from` path, relative to the layer directory, and may end in a glob.
     `to` is a directory relative to the project. `condition` names a bool parameter that must be true
@@ -50,8 +50,7 @@ class Manifest:
 
     path: Path = Path()
     version: int = MANIFEST_VERSION
-    static: list[FileDirective] = field(default_factory=list)
-    template: list[FileDirective] = field(default_factory=list)
+    files: list[FileDirective] = field(default_factory=list)
     parameters: dict[str, dict] = field(default_factory=dict)
     deps: list[dict] = field(default_factory=list)
 
@@ -73,8 +72,7 @@ def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
     return Manifest(
         path=manifest_path,
         version=version,
-        static=_parse_directives(data.get("static", []), "static", parameters, source_dir, manifest_path),
-        template=_parse_directives(data.get("template", []), "template", parameters, source_dir, manifest_path),
+        files=_parse_directives(data.get("files", []), "files", parameters, source_dir, manifest_path),
         parameters=parameters,
         deps=_parse_deps(data.get("deps", []), manifest_path),
     )
