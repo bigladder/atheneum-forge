@@ -3,12 +3,11 @@
 
 """Render copyright headers and prepend them to generated files."""
 
-from collections import defaultdict
 from pathlib import Path, PurePath
 
 from jinja2 import Environment
 
-LINE_COMMENTS_BY_EXT = defaultdict(lambda: "#", {".cpp": "//", ".h": "//", ".py": "#"})
+from .file_types import file_type_for
 
 
 def render_copyright_string(environment: Environment, config: dict, for_file: Path) -> str:
@@ -17,7 +16,7 @@ def render_copyright_string(environment: Environment, config: dict, for_file: Pa
     """
     copyright_template_file = "copyright.j2"
     template = environment.get_template(copyright_template_file)
-    config.update({"comment_characters": LINE_COMMENTS_BY_EXT[PurePath(for_file).suffix]})
+    config.update({"comment_characters": file_type_for(PurePath(for_file)).comment})
     return template.render(config).encode("utf-8").decode("utf-8")
 
 

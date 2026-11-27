@@ -23,6 +23,7 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .engine import config as forge_config
 from .engine import files, merge, render, steps
+from .engine.file_types import file_type_for
 from .engine.manifest import FileDirective, load_manifest
 
 THIS_DIR = Path(__file__).resolve().parent
@@ -160,14 +161,6 @@ class GeneratedProject(ABC):
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
         """Return the directives whose condition parameter, if any, is true in the configuration."""
         return [d for d in directives if d.condition is None or self.configuration[d.condition]]
-
-    def _update_strategy(self, from_path: Path) -> str:
-        """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
-        strategies = self.manifest.update_strategies
-        for suffix in reversed(from_path.suffixes):
-            if suffix.lstrip(".") in strategies:
-                return strategies[suffix.lstrip(".")]
-        return strategies.get("", "text")
 
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
@@ -360,7 +353,7 @@ class GeneratedCPP(GeneratedProject):
             self.source_data_dir, self.target_dir, self._wanted(self.manifest.template)
         ):
             if f.to_path.resolve() not in self.do_not_update:
-                update_type = self._update_strategy(f.from_path)
+                update_type = file_type_for(f.from_path).strategy
                 copyright_text = (
                     render.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
@@ -385,7 +378,7 @@ class GeneratedCPP(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self._update_strategy(f.from_path),
+                        file_type_for(f.from_path).strategy,
                         None,
                         f.onetime,
                         dry_run,
@@ -459,7 +452,7 @@ class GeneratedPython(GeneratedProject):
                     f.from_path,
                     f.to_path,
                     "",
-                    self._update_strategy(f.from_path),
+                    file_type_for(f.from_path).strategy,
                     None,
                     f.onetime,
                     dry_run,
@@ -478,7 +471,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self._update_strategy(f.from_path),
+                        file_type_for(f.from_path).strategy,
                         None,
                         f.onetime,
                         dry_run,
@@ -498,7 +491,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self._update_strategy(f.from_path),
+                        file_type_for(f.from_path).strategy,
                         self.configuration,
                         f.onetime,
                         dry_run,

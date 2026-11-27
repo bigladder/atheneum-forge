@@ -67,7 +67,6 @@ def test_error_names_manifest_and_key(tmp_path):
         ({"template-parameters": {"n": {"type": "enum"}}}, "template-parameters.n.options"),
         ({"template-parameters": {"n": {"type": "int", "default": "parameter:m"}}}, "template-parameters.n.default"),
         ({"deps": [{"name": "fmt", "git_url": "u"}]}, "deps[0].git_checkout"),
-        ({"update-strategies": {"toml": "three-way"}}, "update-strategies.toml"),
     ],
 )
 def test_invalid_manifest_is_rejected(tmp_path, tables, key):

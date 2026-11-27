@@ -11,14 +11,13 @@ from pathlib import Path
 from typing import Any
 
 from . import config as forge_config
-from . import merge
 
 MANIFEST_VERSION = 1
 PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enum"}
 PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
 DIRECTIVE_KEYS = {"from", "to", "oname", "onetime", "add_owner_copyright", "if"}
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
-TOP_LEVEL_KEYS = {"manifest_version", "static", "template", "template-parameters", "deps", "update-strategies"}
+TOP_LEVEL_KEYS = {"manifest_version", "static", "template", "template-parameters", "deps"}
 
 
 class ManifestError(RuntimeError):
@@ -55,7 +54,6 @@ class Manifest:
     template: list[FileDirective] = field(default_factory=list)
     parameters: dict[str, dict] = field(default_factory=dict)
     deps: list[dict] = field(default_factory=list)
-    update_strategies: dict[str, str] = field(default_factory=dict)
 
 
 def load_manifest(manifest_path: Path) -> Manifest:
@@ -79,7 +77,6 @@ def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
         template=_parse_directives(data.get("template", []), "template", parameters, source_dir, manifest_path),
         parameters=parameters,
         deps=_parse_deps(data.get("deps", []), manifest_path),
-        update_strategies=_parse_update_strategies(data.get("update-strategies", {}), manifest_path),
     )
 
 
@@ -206,13 +203,3 @@ def _parse_deps(entries: Any, manifest_path: Path) -> list[dict]:
         if "link_library_spec" in entry:
             _check_type(entry["link_library_spec"], str, manifest_path, f"{key}.link_library_spec")
     return entries
-
-
-def _parse_update_strategies(table: Any, manifest_path: Path) -> dict[str, str]:
-    _check_keys(table, set(table) if isinstance(table, dict) else set(), manifest_path, "update-strategies")
-    for suffix, strategy in table.items():
-        if strategy not in merge.strategies:
-            raise ManifestError(
-                manifest_path, f"update-strategies.{suffix}", f"must be one of {sorted(merge.strategies)}"
-            )
-    return table
