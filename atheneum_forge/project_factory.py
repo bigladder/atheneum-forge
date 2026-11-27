@@ -14,11 +14,11 @@ import os
 import re
 import shutil
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from subprocess import CalledProcessError
 
+import tomli_w
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from . import core, update
@@ -271,14 +271,15 @@ class GeneratedProject(ABC):
             else []
         )
 
-    @dataclass
-    class CommentedTomlEntry:
-        comment: str
-        parameter: str
-        value: str
-
-        def __str__(self):
-            return f"{self.comment}{self.parameter} = {self.value}\n"
+    def _toml_value(self, parameter: str, value: str) -> str:
+        """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
+        data_type = str(self.manifest["template-parameters"][parameter].get("type", "str"))
+        typed_value: str | int | bool = value
+        if data_type.startswith("int"):
+            typed_value = int(value)
+        elif data_type == "bool":
+            typed_value = value.strip().lower() in {"true", "1", "yes", "on"}
+        return tomli_w.dumps({parameter: typed_value}).split("=", 1)[1].strip()
 
     def edit_forge_config(self, edits: dict[str, str]) -> None:
         """
@@ -298,30 +299,17 @@ class GeneratedProject(ABC):
             logger.info(f"No configuration file at {forge_config_file}; nothing to edit.")
             return
 
-        # First, categorize the config file entries into active and inactive (commented) entries
-        commented_toml: list[GeneratedProject.CommentedTomlEntry | str] = []
         with open(forge_config_file, "r", encoding="utf-8") as config_file:
-            for line in config_file:
-                config_line = re.match(r"(?P<comment>(^# )?)(?P<parameter>\S*) = (?P<value>\S*)", line)
-                if config_line:
-                    commented_toml.append(
-                        GeneratedProject.CommentedTomlEntry(
-                            config_line.group("comment"), config_line.group("parameter"), config_line.group("value")
-                        )
-                    )
-                else:
-                    commented_toml.append(line)
+            lines = config_file.readlines()
         with open(forge_config_file, "w", encoding="utf-8") as edited:
-            for entry in commented_toml:  # Preserve line-ordering from original file
-                if not isinstance(entry, GeneratedProject.CommentedTomlEntry):  # e.g. "[[deps]]"
-                    edited.write(entry)
+            for line in lines:
+                config_line = re.match(r"(# )?(?P<parameter>\S*) = ", line)
+                parameter = config_line.group("parameter") if config_line else ""
+                if parameter in configuration_changes:
+                    edited.write(f"{parameter} = {self._toml_value(parameter, configuration_changes[parameter])}\n")
                 else:
-                    if entry.parameter in configuration_changes:  # Exact-match the requested change
-                        entry.value = f'"{configuration_changes[entry.parameter]}"'  # Quote for compatibility
-                        entry.comment = ""
-                    edited.write(str(entry))  # Always rewrite the line, changed or not
-        # Re-load to memory
-        self.configuration = core.read_toml(forge_config_file)
+                    edited.write(line)
+        self._load_configuration(forge_config_file)
 
     @abstractmethod
     def init_pre_commit(self) -> list:
