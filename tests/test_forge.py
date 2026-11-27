@@ -12,7 +12,8 @@ from subprocess import CalledProcessError
 
 import pytest
 
-from atheneum_forge import core, project_factory
+from atheneum_forge import project_factory
+from atheneum_forge.engine import steps
 from atheneum_forge.forge import AtheneumForge
 
 CPP = project_factory.ProjectType.cpp
@@ -77,7 +78,7 @@ def test_git_failure_does_not_abort(tmp_path, monkeypatch):
     def explode(commands):
         raise CalledProcessError(1, "git")
 
-    monkeypatch.setattr(core, "run_commands", explode)
+    monkeypatch.setattr(steps, "run_commands", explode)
     forge = AtheneumForge()
     # Should return normally despite the git failure; the config file is still produced.
     forge.initialize_configuration(tmp_path, "demo", type=CPP)

@@ -1,4 +1,4 @@
-import atheneum_forge.update as updater
+import atheneum_forge.engine.merge as updater
 
 
 def test_update_dictionary():

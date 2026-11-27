@@ -11,7 +11,7 @@ from subprocess import CalledProcessError
 
 from jinja2 import Environment, FileSystemLoader
 
-from atheneum_forge import core
+from atheneum_forge.engine import steps
 from atheneum_forge.project_factory import GeneratedCPP
 
 
@@ -37,13 +37,13 @@ def _bare_cpp(tmp_path, environment=None):
 def test_is_git_repo_true_ignores_trailing_newline(tmp_path, monkeypatch):
     project = _bare_cpp(tmp_path)
     # git appends a newline; the method must still match the current directory.
-    monkeypatch.setattr(core, "run_commands", lambda commands: [os.getcwd() + "\n"])
+    monkeypatch.setattr(steps, "run_commands", lambda commands: [os.getcwd() + "\n"])
     assert project._is_git_repo() is True
 
 
 def test_is_git_repo_false_when_toplevel_differs(tmp_path, monkeypatch):
     project = _bare_cpp(tmp_path)
-    monkeypatch.setattr(core, "run_commands", lambda commands: [os.path.join(os.getcwd(), "nested") + "\n"])
+    monkeypatch.setattr(steps, "run_commands", lambda commands: [os.path.join(os.getcwd(), "nested") + "\n"])
     assert project._is_git_repo() is False
 
 
@@ -53,7 +53,7 @@ def test_is_git_repo_false_on_called_process_error(tmp_path, monkeypatch):
     def explode(commands):
         raise CalledProcessError(128, "git rev-parse")
 
-    monkeypatch.setattr(core, "run_commands", explode)
+    monkeypatch.setattr(steps, "run_commands", explode)
     assert project._is_git_repo() is False
 
 

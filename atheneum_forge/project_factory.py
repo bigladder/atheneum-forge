@@ -21,7 +21,8 @@ from subprocess import CalledProcessError
 import tomli_w
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-from . import core, update
+from .engine import config as forge_config
+from .engine import files, merge, render, steps
 
 THIS_DIR = Path(__file__).resolve().parent
 DATA_DIR = (THIS_DIR / "languages").resolve()
@@ -58,7 +59,7 @@ class GeneratedProject(ABC):
     @staticmethod
     def get_project_type(project_path: Path) -> ProjectType:
         try:
-            config_toml = core.read_toml(project_path / FORGE_CONFIG)
+            config_toml = forge_config.read_toml(project_path / FORGE_CONFIG)
         except FileNotFoundError:
             return ProjectType.none
         project_type = config_toml["project_type"]
@@ -83,13 +84,13 @@ class GeneratedProject(ABC):
         self.target_dir.mkdir(parents=True, exist_ok=True)
 
         path_manifest = self.source_data_dir / "manifest.toml"
-        self.manifest = core.read_toml(path_manifest)
+        self.manifest = forge_config.read_toml(path_manifest)
         self.do_not_update: set[Path] = set()
 
         configuration_file = self.target_dir / FORGE_CONFIG
 
         # Set up the template environment with all the possible template-containing folders
-        template_files = core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
+        template_files = files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
             loader=FileSystemLoader(template_directories, encoding="utf-8"),
@@ -111,7 +112,7 @@ class GeneratedProject(ABC):
                     ]
                 )
         elif not configuration_file.exists() or force:  # Create or overwrite existing configuration
-            config_str = core.create_config_toml(self.manifest, project_name)
+            config_str = forge_config.create_config_toml(self.manifest, project_name)
             with open(configuration_file, "w", encoding="utf-8") as fid:
                 fid.write(config_str)
             self._load_configuration(configuration_file)
@@ -145,10 +146,10 @@ class GeneratedProject(ABC):
     def _load_configuration(self, configuration_file: Path) -> None:
         """Read the configuration file and complete it with manifest defaults and parameters derived from the tree."""
         try:
-            self.configuration = core.merge_defaults_into_config(
-                core.read_toml(configuration_file),
+            self.configuration = forge_config.merge_defaults_into_config(
+                forge_config.read_toml(configuration_file),
                 self.manifest["template-parameters"],
-                core.list_files_in(self.target_dir),
+                files.list_files_in(self.target_dir),
             )
         except (TypeError, RuntimeError, FileNotFoundError) as err:
             raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
@@ -206,10 +207,10 @@ class GeneratedProject(ABC):
                         to_path.parent.mkdir(parents=True)
                     # This is always a wholesale COPY, not update/merge.
                     shutil.copyfile(from_path, to_path)
-                    core.prepend_copyright_to_copy(to_path, copyright_text)
+                    render.prepend_copyright_to_copy(to_path, copyright_text)
                     prefix = f"{'COPY':<{width}}: "
                 elif not filecmp.cmp(from_path, to_path):  # OUT OF DATE
-                    update.write_precursors_and_updated_file(strategy, from_path, to_path)
+                    merge.write_precursors_and_updated_file(strategy, from_path, to_path)
                     prefix = f"{'UPDATE':<{width}}: "
                 else:
                     prefix = f"{'UP-TO-DATE(file)':<{width}}: "
@@ -223,7 +224,7 @@ class GeneratedProject(ABC):
                             if existing.read() == out:
                                 prefix = f"{'UP-TO-DATE(file)':<{width}}: "
                             else:  # OUT OF DATE
-                                update.write_precursors_and_updated_file(strategy, from_path, to_path, out)
+                                merge.write_precursors_and_updated_file(strategy, from_path, to_path, out)
                                 prefix = f"{'UPDATE':<{width}}: "
                     except UnicodeDecodeError as u:
                         raise RuntimeError(f"{u} while updating file {to_path}. ")
@@ -248,7 +249,7 @@ class GeneratedProject(ABC):
         ]
 
         try:
-            toplevel = core.run_commands(cmd)[0]
+            toplevel = steps.run_commands(cmd)[0]
             logger.debug("_is_git_repo: toplevel: %s", toplevel)
             logger.debug("_is_git_repo: os.getcwd(): %s", os.getcwd())
             # git emits a trailing newline and forward-slash paths; normalize before comparing.
@@ -350,11 +351,11 @@ class GeneratedCPP(GeneratedProject):
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
             if f.to_path.resolve() not in self.do_not_update:
                 update_type = self._update_strategy(f.from_path)
                 copyright_text = (
-                    core.render_copyright_string(self.environment, self.configuration, f.to_path)
+                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
                     else ""
                 )
@@ -365,10 +366,10 @@ class GeneratedCPP(GeneratedProject):
                 )
             else:
                 logger.info(f"{f.to_path} ignored as per configuration instructions.")
-        for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
-                    core.render_copyright_string(self.environment, self.configuration, f.to_path)
+                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
                     else ""
                 )
@@ -405,7 +406,7 @@ class GeneratedCPP(GeneratedProject):
     @override
     def init_submodules(self) -> list:
         """Return the commands to initialize git submodules."""
-        return core.setup_vendor(self.configuration, self.target_dir)
+        return steps.setup_vendor(self.configuration, self.target_dir)
 
 
 class GeneratedPython(GeneratedProject):
@@ -441,7 +442,7 @@ class GeneratedPython(GeneratedProject):
         result: list[str] = []
         self._check_directories(project_path)
         # Generate a package folder with the same name as the project
-        for f in core.collect_source_files(
+        for f in files.collect_source_files(
             self.source_data_dir,
             self.target_dir,
             [{"from": "", "to": f"{underscore(self.configuration['project_name'])}"}],
@@ -458,10 +459,10 @@ class GeneratedPython(GeneratedProject):
                 )
             )
         # TODO: Add __init__.py under project directory
-        for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
-                    core.render_copyright_string(self.environment, self.configuration, f.to_path)
+                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
                     else ""
                 )
@@ -476,10 +477,10 @@ class GeneratedPython(GeneratedProject):
                         dry_run,
                     )
                 )
-        for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
             if f.to_path.resolve() not in self.do_not_update:
                 copyright_text = (
-                    core.render_copyright_string(self.environment, self.configuration, f.to_path)
+                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
                     else ""
                 )

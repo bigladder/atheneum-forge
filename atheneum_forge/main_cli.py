@@ -8,7 +8,8 @@ from subprocess import CalledProcessError
 import typer
 from typing_extensions import Annotated
 
-from atheneum_forge import core, project_factory
+from atheneum_forge import project_factory
+from atheneum_forge.engine import steps
 
 console_log = logging.getLogger("forge")
 
@@ -47,13 +48,13 @@ def generate_project_files(  # type: ignore
 
     if git_init:
         try:
-            core.run_commands(generator.init_git_repo() + generator.init_pre_commit())  # type: ignore
+            steps.run_commands(generator.init_git_repo() + generator.init_pre_commit())  # type: ignore
         except CalledProcessError as err:
             console_log.error(err)
 
     if submodule_init:
         try:
-            core.run_commands(generator.init_submodules())  # type: ignore
+            steps.run_commands(generator.init_submodules())  # type: ignore
         except CalledProcessError as err:
             console_log.error(err)
 

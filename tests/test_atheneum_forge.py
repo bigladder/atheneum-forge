@@ -8,7 +8,7 @@ except ImportError:
     import tomli as tomllib  # type: ignore [no-redef, import-not-found] # for Python <3.11
 from jinja2 import Environment, FileSystemLoader
 
-from atheneum_forge import core
+from atheneum_forge.engine import config, files, render, steps
 
 console_log = logging.getLogger("forge")
 
@@ -37,7 +37,7 @@ version_patch = {type="int:>=0", default=0}
 use_app = {type="bool", default=false}
     """
     data = tomllib.loads(toml_str)
-    actual = core.create_config_toml(data, "Atheneum")
+    actual = config.create_config_toml(data, "Atheneum")
     expected = """
 project_name = "Atheneum"
 # start_year = 2026
@@ -59,7 +59,7 @@ project_name = "Atheneum"
 def test_build_path():
     starting_dir = Path("/projects/example/data")
     path_str = "cmake/superstuff.cmake"
-    actual = core.build_path(starting_dir, path_str)
+    actual = files.build_path(starting_dir, path_str)
     expected = {
         "path": Path("/projects/example/data/cmake/superstuff.cmake"),
         "glob": None,
@@ -70,7 +70,7 @@ def test_build_path():
 def test_build_path_2():
     starting_dir = Path("/projects/example/data")
     path_str = "cmake/*.cmake"
-    actual = core.build_path(starting_dir, path_str)
+    actual = files.build_path(starting_dir, path_str)
     expected = {
         "path": Path("/projects/example/data/cmake/"),
         "glob": "*.cmake",
@@ -81,13 +81,13 @@ def test_build_path_2():
 def test_build_path_3():
     starting_dir = Path("/projects/example/data")
     path_str = "**/*.cpp"
-    actual = core.build_path(starting_dir, path_str)
+    actual = files.build_path(starting_dir, path_str)
     expected = {"path": Path("/projects/example/data"), "glob": "**/*.cpp"}
     assert actual == expected
 
 
 def test_merge_defaults_into_config():
-    config = {
+    user_config = {
         "project_name": "bob",
         "start_year": 2022,
     }
@@ -118,7 +118,7 @@ def test_merge_defaults_into_config():
             "default": False,
         },
     }
-    actual = core.merge_defaults_into_config(config, defaults)
+    actual = config.merge_defaults_into_config(user_config, defaults)
     expected = {
         "project_name": "bob",
         "start_year": 2022,
@@ -132,15 +132,15 @@ def test_merge_defaults_into_config():
 
 
 def test_derive_default_param():
-    actual = core.derive_default_parameter({}, "foo")
+    actual = config.derive_default_parameter({}, "foo")
     expected = None
     assert actual == expected
 
-    actual = core.derive_default_parameter({"foo": {}}, "foo")
+    actual = config.derive_default_parameter({"foo": {}}, "foo")
     expected = None
     assert actual == expected
 
-    actual = core.derive_default_parameter({"foo": {"default": "bar"}}, "foo")
+    actual = config.derive_default_parameter({"foo": {"default": "bar"}}, "foo")
     expected = "bar"
     assert actual == expected
 
@@ -165,7 +165,7 @@ def test_derive_default_parameter_with_src_tree():
             "default": "include/*/*.h",
         },
     }
-    actual = core.derive_default_parameter(defaults, "files_src", all_files)
+    actual = config.derive_default_parameter(defaults, "files_src", all_files)
     expected = [
         {"path": "src/a.cpp", "name": "a.cpp", "code_path": "src/a.cpp"},
         {"path": "src/b.cpp", "name": "b.cpp", "code_path": "src/b.cpp"},
@@ -173,7 +173,7 @@ def test_derive_default_parameter_with_src_tree():
     ]
     assert actual == expected
 
-    actual = core.derive_default_parameter(defaults, "headers_public", all_files)
+    actual = config.derive_default_parameter(defaults, "headers_public", all_files)
     expected = [
         {"path": "include/abc/abc.h", "name": "abc.h", "code_path": "abc/abc.h"},
     ]
@@ -184,7 +184,7 @@ def test_setup_vendor():
     dir = "/Users/frodo-baggins/projects/test-project/"
     tgt_dir = Path(dir)
     config: dict = {}
-    actual = core.setup_vendor(config, tgt_dir, dry_run=True)
+    actual = steps.setup_vendor(config, tgt_dir, dry_run=True)
     expected: list = []
     assert actual == expected
 
@@ -207,7 +207,7 @@ def test_setup_vendor():
             },
         ],
     }
-    actual = core.setup_vendor(config, tgt_dir, dry_run=True)
+    actual = steps.setup_vendor(config, tgt_dir, dry_run=True)
     expected = [
         {
             "dir": PurePath(dir),
@@ -249,7 +249,7 @@ def test_render_copyright_template():
         loader=FileSystemLoader(Path(__file__).parent.parent / "atheneum_forge", encoding="utf-8"),
         keep_trailing_newline=True,
     )
-    actual = core.render_copyright_string(environment, params, filename)
+    actual = render.render_copyright_string(environment, params, filename)
     assert actual == expected_copy
 
 
@@ -264,7 +264,7 @@ int main(void) {
     cpp_file = tmp_path / "test_prepend_copyright.cpp"
     cpp_file.write_text(file_content, encoding="utf-8")
     copyright_text = "// © Big Ladder Software\n"
-    core.prepend_copyright_to_copy(cpp_file, copyright_text)
+    render.prepend_copyright_to_copy(cpp_file, copyright_text)
     actual = cpp_file.read_text(encoding="utf-8")
     expected = copyright_text + file_content
     assert actual == expected
@@ -282,7 +282,7 @@ int main(void) {
     cpp_file = tmp_path / "test_prepend_copyright.cpp"
     cpp_file.write_text(file_content, encoding="utf-8")
     copyright_text = "// Copyright 2025 Big Ladder Software\n"
-    core.prepend_copyright_to_copy(cpp_file, copyright_text)
+    render.prepend_copyright_to_copy(cpp_file, copyright_text)
     actual = cpp_file.read_text(encoding="utf-8")
     expected = file_content
     assert actual == expected

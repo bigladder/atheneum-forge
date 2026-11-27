@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from atheneum_forge import core, project_factory
+from atheneum_forge import project_factory
+from atheneum_forge.engine import config
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = Path(__file__).resolve().parent / "snapshots"
@@ -155,13 +156,13 @@ def _copy_repository_files(destination: Path) -> None:
 
 @pytest.mark.xfail(strict=True, reason="pyproject.toml merge adds a static version and replaces the description")
 def test_self_update_preserves_repository_pyproject(tmp_path):
-    original = core.read_toml(REPO_ROOT / "pyproject.toml")["project"]
+    original = config.read_toml(REPO_ROOT / "pyproject.toml")["project"]
     _copy_repository_files(tmp_path)
 
     project_factory.GeneratedPython(tmp_path, "atheneum-forge").generate(tmp_path)
 
     updated_text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
-    updated = core.read_toml(tmp_path / "pyproject.toml")["project"]
+    updated = config.read_toml(tmp_path / "pyproject.toml")["project"]
     assert not ("version" in updated and "version" in updated.get("dynamic", []))
     assert updated["description"] == original["description"]
     assert "# enable RUF027 and others" in updated_text
