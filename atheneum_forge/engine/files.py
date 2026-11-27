@@ -40,7 +40,7 @@ class ProjectFile:
 
     from_path: Path
     to_path: Path
-    onetime: bool
+    mode: str
     add_owner_copyright: bool
     template: bool = False
 
@@ -68,7 +68,7 @@ def collect_source_files(
     project_files: list[ProjectFile] = []
 
     for f in file_directives:
-        onetime = f.onetime
+        mode = f.mode
         add_owner_copyright = f.add_owner_copyright
 
         to_path_with_glob = build_path(target_directory, f.to)
@@ -96,7 +96,7 @@ def collect_source_files(
             else:
                 # Single file output, same name
                 to_name = to_path / output_name(from_path)
-            project_files.append(ProjectFile(from_path, to_name, onetime, add_owner_copyright, is_template(from_path)))
+            project_files.append(ProjectFile(from_path, to_name, mode, add_owner_copyright, is_template(from_path)))
         else:
             if not to_path.exists():
                 to_path.mkdir(parents=True, exist_ok=True)
@@ -105,7 +105,7 @@ def collect_source_files(
                 if fpath.is_dir():
                     continue
                 project_files.append(
-                    ProjectFile(fpath, to_path / output_name(fpath), onetime, add_owner_copyright, is_template(fpath))
+                    ProjectFile(fpath, to_path / output_name(fpath), mode, add_owner_copyright, is_template(fpath))
                 )
     return project_files
 

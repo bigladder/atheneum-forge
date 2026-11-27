@@ -15,7 +15,9 @@ from . import config as forge_config
 MANIFEST_VERSION = 1
 PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enum"}
 PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
-DIRECTIVE_KEYS = {"from", "to", "oname", "onetime", "add_owner_copyright", "if"}
+DIRECTIVE_KEYS = {"from", "to", "oname", "mode", "add_owner_copyright", "if"}
+FILE_MODES = ("managed", "merge", "onetime")
+DEFAULT_FILE_MODE = "merge"
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
 TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps"}
 
@@ -33,13 +35,14 @@ class FileDirective:
 
     `source` is the manifest's `from` path, relative to the layer directory, and may end in a glob.
     `to` is a directory relative to the project. `condition` names a bool parameter that must be true
-    for the file to be generated.
+    for the file to be generated. `mode` sets who owns the generated file: forge overwrites a managed
+    file on every run, merges new content into a merge file, and creates a onetime file only once.
     """
 
     source: str
     to: str
     oname: str | None = None
-    onetime: bool = False
+    mode: str = DEFAULT_FILE_MODE
     add_owner_copyright: bool = False
     condition: str | None = None
 
@@ -146,6 +149,8 @@ def _parse_directives(
     directives = []
     for index, entry in enumerate(entries):
         key = f"{list_name}[{index}]"
+        if isinstance(entry, dict) and "onetime" in entry:
+            raise ManifestError(manifest_path, f"{key}.onetime", 'is replaced by mode = "onetime"')
         _check_keys(entry, DIRECTIVE_KEYS, manifest_path, key)
         for required in ("from", "to"):
             if required not in entry:
@@ -153,9 +158,10 @@ def _parse_directives(
             _check_type(entry[required], str, manifest_path, f"{key}.{required}")
         if "oname" in entry:
             _check_type(entry["oname"], str, manifest_path, f"{key}.oname")
-        for flag in ("onetime", "add_owner_copyright"):
-            if flag in entry:
-                _check_type(entry[flag], bool, manifest_path, f"{key}.{flag}")
+        if entry.get("mode", DEFAULT_FILE_MODE) not in FILE_MODES:
+            raise ManifestError(manifest_path, f"{key}.mode", f"must be one of {list(FILE_MODES)}")
+        if "add_owner_copyright" in entry:
+            _check_type(entry["add_owner_copyright"], bool, manifest_path, f"{key}.add_owner_copyright")
         if "*" in entry["to"]:
             raise ManifestError(manifest_path, f"{key}.to", "must be a directory, not a glob")
         condition = entry.get("if")
@@ -167,7 +173,7 @@ def _parse_directives(
                 source=entry["from"],
                 to=entry["to"],
                 oname=entry.get("oname"),
-                onetime=entry.get("onetime", False),
+                mode=entry.get("mode", DEFAULT_FILE_MODE),
                 add_owner_copyright=entry.get("add_owner_copyright", False),
                 condition=condition,
             )

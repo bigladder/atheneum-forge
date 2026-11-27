@@ -29,6 +29,7 @@ from .engine.manifest import FileDirective, load_manifest
 THIS_DIR = Path(__file__).resolve().parent
 DATA_DIR = (THIS_DIR / "languages").resolve()
 FORGE_CONFIG = "forge.toml"
+BACKUP_DIR = Path(".forge") / "backup"
 
 
 logger = logging.getLogger("forge")
@@ -185,11 +186,23 @@ class GeneratedProject(ABC):
                     copyright_text,
                     file_type_for(f.from_path).strategy,
                     self.configuration if f.template else None,
-                    f.onetime,
+                    f.mode,
                     dry_run,
                 )
             )
         return result
+
+    def _replace_managed_file(self, to_path: Path, contents: str) -> bool:
+        """Overwrite a managed file with contents, first backing up its differing content; return whether it changed."""
+        if render.read_text(to_path) == contents:
+            return False
+        backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(to_path, backup)
+        with open(to_path, "w", encoding="utf-8") as managed_file:
+            managed_file.write(contents)
+        logger.warning(f"Replaced managed file {to_path}; its previous content is in {backup}.")
+        return True
 
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
@@ -198,7 +211,7 @@ class GeneratedProject(ABC):
         copyright_text: str,
         strategy: str,
         config: dict | None,
-        onetime: bool,
+        mode: str,
         dry_run: bool,
     ) -> str:
         """Process a single file from from_path to to_path: copy, update, render, or skip.
@@ -209,7 +222,7 @@ class GeneratedProject(ABC):
             copyright_text (str):
             stragety (str):
             config (dict | None): dict of parameters or None. If a dict, treat from_path as template.
-            onetime (bool): if True do not regenerate if to_path exists
+            mode (str): managed files are overwritten, merge files are merged, onetime files are only created
             dry_run (bool): if True, do a dry run. Don't actually update/generate.
 
         Returns:
@@ -217,7 +230,7 @@ class GeneratedProject(ABC):
         """
         prefix = None
         width = 20
-        if onetime and to_path.exists():
+        if mode == "onetime" and to_path.exists():
             prefix = f"{'SKIPPED (one-time)':<{width}}: "
             return f"{prefix}{to_path}"
         if not dry_run:  # noqa: PLR1702 too-many-nested-blocks
@@ -238,6 +251,11 @@ class GeneratedProject(ABC):
                     shutil.copyfile(from_path, to_path)
                     render.prepend_copyright_to_copy(to_path, copyright_text)
                     prefix = f"{'COPY':<{width}}: "
+                elif mode == "managed":
+                    replaced = self._replace_managed_file(
+                        to_path, render.with_copyright(render.read_text(from_path), copyright_text)
+                    )
+                    prefix = f"{'REPLACE' if replaced else 'UP-TO-DATE(file)':<{width}}: "
                 elif not filecmp.cmp(from_path, to_path):  # OUT OF DATE
                     merge.write_precursors_and_updated_file(strategy, from_path, to_path)
                     prefix = f"{'UPDATE':<{width}}: "
@@ -247,7 +265,10 @@ class GeneratedProject(ABC):
                 out = copyright_text + self.environment.get_template(from_path.name).render(config)
                 if not to_path.parent.exists():
                     to_path.parent.mkdir(parents=True, exist_ok=True)
-                if to_path.exists():
+                if to_path.exists() and mode == "managed":
+                    replaced = self._replace_managed_file(to_path, out)
+                    prefix = f"{'REPLACE' if replaced else 'UP-TO-DATE(file)':<{width}}: "
+                elif to_path.exists():
                     try:  # noqa: PLW0717
                         with open(to_path, "r", encoding="utf-8") as existing:  # TODO:  possible for 'existing'
                             if existing.read() == out:
@@ -446,7 +467,7 @@ class GeneratedPython(GeneratedProject):
                     "",
                     file_type_for(f.from_path).strategy,
                     None,
-                    f.onetime,
+                    f.mode,
                     dry_run,
                 )
             )

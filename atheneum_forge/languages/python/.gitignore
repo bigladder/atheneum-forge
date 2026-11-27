@@ -19,3 +19,5 @@ venv/
 
 # TODO: mkdocs build files
 # TODO: sphinx build files
+
+.forge/backup/

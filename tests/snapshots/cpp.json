@@ -8,7 +8,7 @@
   ".github/workflows/clang-format-check.yml": "f1334f351df997661708335ceccfeecceed8e529c7573d59751dbe2f5b28128b",
   ".github/workflows/clang-tidy-check.yml": "93ee253037d8c216e696a41871f1f80f34a6052cde5e46d9b11df25c29b11e62",
   ".github/workflows/doxygen-completeness-check.yml": "deb5e0b5487e7ca46a38523a912c5daed94e58883eb578af2ae9475f3f880469",
-  ".gitignore": "1907c926b760b2b9d8cc782547926ccb336b6cf44041fb82522b3a6bedcf8640",
+  ".gitignore": "a70cbf62227540aab73dedfe7c385d1860144aca217aa5947204590de5b57aa2",
   "CMakeLists.txt": "f38076f2c3331f524ac1cfa20dc36814f8ed7fd5d4c49e62861ab603df53a982",
   "CMakePresets.json": "804c5ac252e992b942d87e3d5d0eceff13ae5a4164a7e4f7a806d38500b8ab9d",
   "Dockerfile.format": "84c6c0ec98c37eeebb2bb14c47f5e65000266173ec01cc5529d5695ec19009b4",

@@ -20,24 +20,28 @@ def render_copyright_string(environment: Environment, config: dict, for_file: Pa
     return template.render(config).encode("utf-8").decode("utf-8")
 
 
+COPYRIGHT_INDICATORS = ["Copyright", "copyright", "(C)", "(c)", "©"]
+
+
+def with_copyright(contents: str, copyright_text: str) -> str:
+    """Return contents with copyright_text prepended, unless one of its first two lines holds a copyright notice."""
+    head = contents.splitlines(keepends=True)[:2]
+    if any(indicator in line for line in head for indicator in COPYRIGHT_INDICATORS):
+        return contents
+    return copyright_text + contents
+
+
+def read_text(path: Path) -> str:
+    """Read a UTF-8 text file, reporting the file in the error when it cannot be decoded."""
+    try:
+        with open(path, "r", encoding="utf-8") as text_file:
+            return text_file.read()
+    except UnicodeDecodeError as u:
+        raise RuntimeError(f"{u} in file {path}")
+
+
 def prepend_copyright_to_copy(from_path, copyright_text):
     if copyright_text:
-        copyright_indicators = ["Copyright", "copyright", "(C)", "(c)", "©"]
-        already_copyrighted = False
-        try:
-            with open(from_path, "r", encoding="utf-8") as from_file:
-                # Allow copyright information from the first two lines.
-                # zip with range(2) stops at EOF, so short files don't raise StopIteration.
-                head = [line for _, line in zip(range(2), from_file)]
-                for line in head:
-                    already_copyrighted = any(c in line for c in copyright_indicators)
-                    if already_copyrighted:
-                        break
-        except UnicodeDecodeError as u:
-            raise RuntimeError(f"{u} in file {from_path}")
+        contents = read_text(from_path)
         with open(from_path, "r+", encoding="utf-8") as f:
-            contents = f.read()
-            f.seek(0)
-            if not already_copyrighted:
-                f.write(copyright_text)
-            f.write(contents)
+            f.write(with_copyright(contents, copyright_text))

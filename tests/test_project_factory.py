@@ -141,7 +141,7 @@ def test_process_single_file_copy(tmp_path):
     source = tmp_path / "src.txt"
     source.write_text("hello", encoding="utf-8")
     dest = tmp_path / "out" / "dest.txt"  # parent does not exist yet
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
     assert status.startswith("COPY")
     assert dest.read_text(encoding="utf-8") == "hello"
 
@@ -152,7 +152,7 @@ def test_process_single_file_skips_onetime_existing(tmp_path):
     source.write_text("new", encoding="utf-8")
     dest = tmp_path / "dest.txt"
     dest.write_text("original", encoding="utf-8")
-    status = project._process_single_file(source, dest, "", "text", None, onetime=True, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="onetime", dry_run=False)
     assert status.startswith("SKIPPED (one-time)")
     assert dest.read_text(encoding="utf-8") == "original"  # left untouched
 
@@ -161,7 +161,7 @@ def test_process_single_file_missing_source(tmp_path):
     project = _bare_cpp(tmp_path)
     source = tmp_path / "does_not_exist.txt"
     dest = tmp_path / "dest.txt"
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
     assert status.startswith("SKIPPED (no source file)")
     assert not dest.exists()
 
@@ -171,7 +171,7 @@ def test_process_single_file_make_dir(tmp_path):
     source = tmp_path / "a_source_dir"
     source.mkdir()
     dest = tmp_path / "made_dir"
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
     assert status.startswith("MAKE DIR")
     assert dest.is_dir()
 
@@ -182,7 +182,7 @@ def test_process_single_file_up_to_date(tmp_path):
     source.write_text("same", encoding="utf-8")
     dest = tmp_path / "dest.txt"
     dest.write_text("same", encoding="utf-8")
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
     assert status.startswith("UP-TO-DATE(file)")
 
 
@@ -192,7 +192,7 @@ def test_process_single_file_update_static_merges_and_writes_precursors(tmp_path
     source.write_text("line-a\nline-b\nline-c\n", encoding="utf-8")
     dest = tmp_path / "dest.txt"
     dest.write_text("line-a\nline-c\n", encoding="utf-8")
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=False)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
     assert status.startswith("UPDATE")
     assert "line-b" in dest.read_text(encoding="utf-8")  # source-only line merged in
     # the merge leaves .ours/.theirs precursor files next to the destination
@@ -209,7 +209,7 @@ def test_process_single_file_render_template(tmp_path):
     source = template_dir / "greeting.txt"
     dest = tmp_path / "greeting.txt"
     status = project._process_single_file(
-        source, dest, "// (C)\n", "text", {"name": "World"}, onetime=False, dry_run=False
+        source, dest, "// (C)\n", "text", {"name": "World"}, mode="merge", dry_run=False
     )
     assert status.startswith("RENDER")
     assert dest.read_text(encoding="utf-8") == "// (C)\nHello World!"
@@ -220,7 +220,7 @@ def test_process_single_file_dry_run_copy(tmp_path):
     source = tmp_path / "src.txt"
     source.write_text("hello", encoding="utf-8")
     dest = tmp_path / "dest.txt"
-    status = project._process_single_file(source, dest, "", "text", None, onetime=False, dry_run=True)
+    status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=True)
     assert status.startswith("DRY-RUN(copy)")
     assert not dest.exists()  # dry run touches nothing
 
@@ -229,6 +229,30 @@ def test_process_single_file_dry_run_render(tmp_path):
     project = _bare_cpp(tmp_path)
     source = tmp_path / "src.txt"
     dest = tmp_path / "dest.txt"
-    status = project._process_single_file(source, dest, "", "text", {"name": "x"}, onetime=False, dry_run=True)
+    status = project._process_single_file(source, dest, "", "text", {"name": "x"}, mode="merge", dry_run=True)
     assert status.startswith("DRY-RUN(render)")
     assert not dest.exists()
+
+
+def test_process_single_file_managed_copy_replaces_and_backs_up(tmp_path):
+    project = _bare_cpp(tmp_path)
+    source = tmp_path / "src.txt"
+    source.write_text("forge\n", encoding="utf-8")
+    dest = tmp_path / "out" / "dest.txt"
+    dest.parent.mkdir()
+    dest.write_text("user\n", encoding="utf-8")
+    status = project._process_single_file(source, dest, "", "text", None, mode="managed", dry_run=False)
+    assert status.startswith("REPLACE")
+    assert dest.read_text(encoding="utf-8") == "forge\n"
+    assert (tmp_path / ".forge" / "backup" / "out" / "dest.txt").read_text(encoding="utf-8") == "user\n"
+
+
+def test_process_single_file_managed_copy_up_to_date_writes_no_backup(tmp_path):
+    project = _bare_cpp(tmp_path)
+    source = tmp_path / "src.txt"
+    source.write_text("forge\n", encoding="utf-8")
+    dest = tmp_path / "dest.txt"
+    dest.write_text("// (C)\nforge\n", encoding="utf-8")
+    status = project._process_single_file(source, dest, "// (C)\n", "text", None, mode="managed", dry_run=False)
+    assert status.startswith("UP-TO-DATE(file)")
+    assert not (tmp_path / ".forge").exists()
