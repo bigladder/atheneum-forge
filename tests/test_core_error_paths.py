@@ -64,6 +64,15 @@ def test_merge_defaults_int_type_mismatch():
         config.merge_defaults_into_config({"version_major": "oops"}, {"version_major": {"type": "int:>=0"}})
 
 
+@pytest.mark.parametrize(
+    "value, data_type",
+    [(True, "int"), (-1, "int:>=0"), ("true", "bool"), (1, "bool")],
+)
+def test_merge_defaults_rejects_value_of_wrong_kind(value, data_type):
+    with pytest.raises(TypeError):
+        config.merge_defaults_into_config({"setting": value}, {"setting": {"type": data_type}})
+
+
 def test_merge_defaults_enum_requires_string():
     with pytest.raises(TypeError):
         config.merge_defaults_into_config(
