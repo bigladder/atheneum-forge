@@ -26,7 +26,7 @@ def _error(tmp_path: Path, data: dict) -> str:
     return str(err.value)
 
 
-@pytest.mark.parametrize("layer", ["base", "cpp", "python"])
+@pytest.mark.parametrize("layer", ["base", "cpp", "cpp-python", "python"])
 def test_shipped_manifests_are_valid(layer):
     manifest = registry.layer_manifest(layer)
     assert manifest.files

@@ -1,0 +1,18 @@
+# {{ project_name }}
+
+This project combines a C++ library, built with CMake, and a Python package, managed with
+[uv](https://docs.astral.sh/uv/#installation).
+
+The C++ build process is:
+
+```
+cmake .
+cmake --build . --config Release
+ctest -C Release
+```
+
+The Python package is in `{{ package_name }}`. After installing uv, run its tests with `uv run pytest`.
+
+## Licensing: {{ SPDX_license_name }}
+
+Be sure to use your own copyright for your projects using this structure.

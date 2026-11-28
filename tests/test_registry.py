@@ -12,9 +12,10 @@ def _layer(root, name):
 
 
 def test_shipped_layers_are_found():
-    assert registry.layer_names() == ["base", "cpp", "python"]
-    assert registry.project_types() == ["cpp", "python"]
+    assert registry.layer_names() == ["base", "cpp", "cpp-python", "python"]
+    assert registry.project_types() == ["cpp", "cpp-python", "python"]
     assert registry.compose(["python"]).steps == ["git-init", "pre-commit-uv"]
+    assert registry.compose(["cpp-python"]).steps == ["git-init", "vendor-submodules", "pre-commit-uv"]
 
 
 def test_folders_without_a_manifest_are_not_layers(tmp_path):
@@ -32,5 +33,5 @@ def test_earlier_search_path_hides_layer_of_same_name(tmp_path):
 
 
 def test_unknown_layer_names_the_known_layers():
-    with pytest.raises(registry.UnknownLayerError, match=r"'cobol'.*\['cpp', 'python'\]"):
+    with pytest.raises(registry.UnknownLayerError, match=r"'cobol'.*\['cpp', 'cpp-python', 'python'\]"):
         registry.layer_directory("cobol")

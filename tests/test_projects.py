@@ -37,6 +37,10 @@ def _generate_python(project_dir: Path) -> None:
     Project.create(project_dir, "python", "demo").generate()
 
 
+def _generate_cpp_python(project_dir: Path) -> None:
+    Project.create(project_dir, "cpp-python", "demo").generate()
+
+
 def _rerun_cpp(project_dir: Path) -> list[FileResult]:
     return Project.open(project_dir).generate()
 
@@ -64,7 +68,9 @@ def _changed_entries(results: list[FileResult]) -> list[FileResult]:
 # --- snapshots of initial generation -----------------------------------------
 
 
-@pytest.mark.parametrize("layer, generate", [("cpp", _generate_cpp), ("python", _generate_python)])
+@pytest.mark.parametrize(
+    "layer, generate", [("cpp", _generate_cpp), ("python", _generate_python), ("cpp-python", _generate_cpp_python)]
+)
 def test_generated_tree_matches_snapshot(tmp_path, layer, generate):
     project_dir = tmp_path / "demo"
     generate(project_dir)
