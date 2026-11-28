@@ -79,8 +79,10 @@ The manifest is a complete description of every file that comprises a project sc
 
 The `mode` of a file sets what happens when forge runs again on an existing project:
 * `merge` (the default): new content is merged into the existing file with the merge strategy for its file type. If the merge changes the file, its previous content is first copied to _.forge/backup/_ in the project.
-* `managed`: forge owns the file and overwrites it. If the existing content differs, it is first copied to _.forge/backup/_ in the project.
-* `onetime`: the file is created once and then belongs to the project; forge never changes it again.
+* `managed`: forge owns the file and overwrites it. If the file was edited since the last run, or the project has no record of the last run, its previous content is first copied to _.forge/backup/_ in the project and the edit is reported.
+* `onetime`: the file is created once and then belongs to the project; forge never changes it again. When the current settings would generate different content, forge reports the file as outdated.
+
+After each run that writes files, forge keeps a record of the run in _.forge/record.toml_: the forge version, the layer, the settings, and a hash (a short fingerprint of the content) of each generated file. The next run compares against the record to report changed settings, edited managed files, outdated one-time files, and files that the current settings no longer generate. Files that are no longer generated are left in place and reported on every run until they are deleted. The record belongs in version control with the project; _.forge/backup/_ does not.
 
 The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
 

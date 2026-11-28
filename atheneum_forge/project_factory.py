@@ -19,6 +19,7 @@ from .engine.file_types import file_type_for
 from .engine.files import ProjectFile
 from .engine.manifest import FileDirective
 from .engine.plan import PlannedFile, apply_plan
+from .engine.record import Record, RecordedFile, content_hash, forge_version, read_record, write_record
 from .engine.results import FileResult, FileStatus
 
 FORGE_CONFIG = "forge.toml"
@@ -135,8 +136,13 @@ class Project:
             if d.condition is None or self.configuration[d.condition]
         ]
 
-    def plan(self) -> list[PlannedFile]:
-        """Plan the action for each file of the wanted directives, without writing to the project."""
+    def plan(self, record: Record | None = None) -> list[PlannedFile]:
+        """Plan the action for each file of the wanted directives, without writing to the project.
+
+        Given the record of the last run, the plan also lists the recorded files that are no longer generated and
+        that still exist.
+        """
+        recorded = record.files if record else {}
         planned: list[PlannedFile] = []
         for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.files)):
             if f.to_path.resolve() in self.do_not_update:
@@ -147,19 +153,25 @@ class Project:
                 if f.add_owner_copyright
                 else ""
             )
-            planned.append(self._plan_single_file(f, copyright_text))
+            planned.append(self._plan_single_file(f, copyright_text, recorded.get(self._relative(f.to_path))))
+        generated_paths = {self._relative(p.path) for p in planned}
+        for name in sorted(set(recorded) - generated_paths):
+            if (self.target_dir / name).is_file():
+                planned.append(PlannedFile(FileStatus.NOT_GENERATED, self.target_dir / name, detail="left in place"))
         return planned
 
-    def _plan_single_file(self, f: ProjectFile, copyright_text: str = "") -> PlannedFile:  # noqa: PLR0911
+    def _plan_single_file(  # noqa: PLR0911
+        self, f: ProjectFile, copyright_text: str = "", recorded: RecordedFile | None = None
+    ) -> PlannedFile:
         """Decide whether to create, merge, replace, or leave one file, from its mode and its existing content.
 
-        A one-time file that exists is left alone. A new file is created. An existing file whose content differs
-        from the generated content is replaced, with a backup, if it is managed, and otherwise has the generated
-        content merged into it. Before a file is replaced or merged into, its content is kept in the backup folder.
+        A new file is created. An existing one-time file is left alone, and reported as outdated when its generated
+        content differs from the recorded content it was created from. An existing file whose content differs from
+        the generated content is replaced if it is managed, and otherwise has the generated content merged into it.
+        Before a file is merged into, or a managed file that was edited since the recorded run is replaced, its
+        content is kept in the backup folder.
         """
         to_path = f.to_path
-        if f.mode == "onetime" and to_path.exists():
-            return PlannedFile(FileStatus.SKIPPED_ONETIME, to_path)
         if not f.from_path.exists():
             return PlannedFile(FileStatus.SKIPPED_NO_SOURCE, to_path)
         if f.from_path.is_dir():
@@ -170,18 +182,79 @@ class Project:
             generated = render.with_copyright(render.read_text(f.from_path), copyright_text)
         if not to_path.exists():
             return PlannedFile(FileStatus.RENDER if f.template else FileStatus.COPY, to_path, generated, generated)
+        if f.mode == "onetime":
+            if recorded and recorded.generated != content_hash(generated):
+                return PlannedFile(
+                    FileStatus.OUTDATED_ONETIME,
+                    to_path,
+                    generated,
+                    detail="the current settings generate different content, which forge does not apply",
+                )
+            return PlannedFile(FileStatus.SKIPPED_ONETIME, to_path, generated)
         existing = render.read_text(to_path)
         if existing == generated:
             return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
         backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
         if f.mode == "managed":
+            if recorded and content_hash(existing) == recorded.written:
+                return PlannedFile(FileStatus.UPDATE, to_path, generated, generated)
+            edited = "edited since the last run; " if recorded else ""
             return PlannedFile(
-                FileStatus.REPLACE, to_path, generated, generated, backup, f"previous content is in {backup}"
+                FileStatus.REPLACE, to_path, generated, generated, backup, f"{edited}previous content is in {backup}"
             )
         merged = merge.merged_contents(file_type_for(f.from_path).strategy, generated, to_path)
         if merged == existing:
             return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
         return PlannedFile(FileStatus.UPDATE, to_path, generated, merged, backup, f"previous content is in {backup}")
+
+    def _relative(self, path: Path) -> str:
+        return path.relative_to(self.target_dir).as_posix()
+
+    def settings(self) -> dict:
+        """The configuration values that users set, which the record keeps in order to report changes."""
+        public = {name for name, table in self.manifest.parameters.items() if not table.get("private")}
+        return {
+            name: value
+            for name, value in self.configuration.items()
+            if (name in public or name in forge_config.UNDEFAULTED_PARAMETERS) and value is not None
+        }
+
+    def changed_settings(self) -> dict[str, tuple]:
+        """Map each setting that differs from the record of the last run to its recorded and current values.
+
+        A setting missing from either side has the value None there. A project without a record has no changes.
+        """
+        record = read_record(self.target_dir)
+        if record is None:
+            return {}
+        current = self.settings()
+        return {
+            name: (record.settings.get(name), current.get(name))
+            for name in sorted(record.settings.keys() | current.keys())
+            if record.settings.get(name) != current.get(name)
+        }
+
+    def _record_run(self, planned: list[PlannedFile], previous: Record | None) -> None:
+        """Write the record of a run that applied planned.
+
+        Files that are skipped or no longer generated keep their recorded entries. A one-time file keeps the hash
+        of the content it was created from.
+        """
+        old = previous.files if previous else {}
+        recorded: dict[str, RecordedFile] = {}
+        for p in planned:
+            name = self._relative(p.path)
+            if p.status in {FileStatus.NOT_GENERATED, FileStatus.SKIPPED_BY_CONFIG}:
+                if name in old:
+                    recorded[name] = old[name]
+                continue
+            if p.generated is None or not p.path.is_file():
+                continue
+            generated = content_hash(p.generated)
+            if p.status in {FileStatus.SKIPPED_ONETIME, FileStatus.OUTDATED_ONETIME} and name in old:
+                generated = old[name].generated
+            recorded[name] = RecordedFile(generated, content_hash(render.read_text(p.path)))
+        write_record(self.target_dir, Record(forge_version(), [self.layer], self.settings(), recorded))
 
     def step_commands(self, options: set[str], initializing: bool = True) -> list:
         """Return the commands of the manifest's steps that options enable and that run now."""
@@ -251,9 +324,15 @@ class Project:
             raise
 
     def generate(self, dry_run: bool = False) -> list[FileResult]:
-        """Plan the project's files and, unless dry_run is set, apply the plan; return the result for each file."""
+        """Plan the project's files and, unless dry_run is set, apply the plan and record the run.
+
+        Returns the result for each file.
+        """
         self._check_directories()
-        planned = self.plan()
+        record = read_record(self.target_dir)
+        planned = self.plan(record)
         if dry_run:
             return [p.result() for p in planned]
-        return apply_plan(planned)
+        results = apply_plan(planned)
+        self._record_run(planned, record)
+        return results

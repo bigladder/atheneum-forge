@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from atheneum_forge.engine import config
+from atheneum_forge.engine.record import RecordedFile, content_hash, read_record
 from atheneum_forge.engine.results import FileResult, FileStatus
 from atheneum_forge.project_factory import Project
 
@@ -40,11 +41,13 @@ def _rerun_cpp(project_dir: Path) -> list[FileResult]:
 
 
 def _tree_fingerprint(project_dir: Path) -> dict[str, str]:
-    """Map each generated path to a hash of its content, ignoring the year and line endings."""
+    """Map each generated path to a hash of its content, ignoring the year, line endings, and forge's own folder."""
     year = str(datetime.now().year)
     fingerprint = {}
     for path in sorted(project_dir.rglob("*")):
         relative = path.relative_to(project_dir).as_posix()
+        if relative.split("/")[0] == ".forge":
+            continue
         if path.is_dir():
             fingerprint[relative + "/"] = "directory"
         else:
@@ -166,6 +169,97 @@ def test_rerun_after_config_edit_replaces_setting(tmp_path):
 
     main_cmake = (project_dir / "CMakeLists.txt").read_text(encoding="utf-8")
     assert re.findall(r"set\(CMAKE_CXX_STANDARD \d+\)", main_cmake) == ["set(CMAKE_CXX_STANDARD 17)"]
+
+
+# --- the record of the last run ------------------------------------------------
+
+
+def _edit_and_rerun(project_dir: Path, edits: dict[str, str]) -> tuple[dict, dict[str, FileResult]]:
+    """Set parameters, run forge again, and return the changed settings and the result for each relative path."""
+    project = Project.open(project_dir)
+    project.edit_config(edits)
+    changed = project.changed_settings()
+    results = {r.path.relative_to(project.target_dir).as_posix(): r for r in project.generate()}
+    return changed, results
+
+
+def test_generation_writes_record(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+
+    recorded = read_record(project_dir.resolve())
+
+    assert recorded is not None
+    assert recorded.layers == ["cpp"]
+    assert recorded.settings["project_name"] == "demo"
+    assert "files_src" not in recorded.settings  # private parameters are not settings
+    cmake = (project_dir / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert recorded.files["CMakeLists.txt"] == RecordedFile(content_hash(cmake), content_hash(cmake))
+
+
+def test_dry_run_writes_no_record(tmp_path):
+    project_dir = tmp_path / "demo"
+    Project.create(project_dir, "cpp", "demo").generate(dry_run=True)
+    assert not (project_dir / ".forge").exists()
+
+
+def test_rerun_reports_changed_settings(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+
+    changed, _ = _edit_and_rerun(project_dir, {"cpp_std": "17", "project_short_description": "Widgets"})
+
+    assert changed == {"cpp_std": ("20", "17"), "project_short_description": ("", "Widgets")}
+    assert Project.open(project_dir).changed_settings() == {}
+
+
+def test_rerun_updates_unedited_managed_file_without_backup(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+
+    _, results = _edit_and_rerun(project_dir, {"clang_format_version": "18"})
+
+    assert results["Dockerfile.format"].status is FileStatus.UPDATE
+    assert "18" in (project_dir / "Dockerfile.format").read_text(encoding="utf-8")
+    assert not (project_dir / ".forge" / "backup").exists()
+
+
+def test_rerun_reports_edited_managed_file(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    dockerfile = project_dir / "Dockerfile.format"
+    dockerfile.write_text(dockerfile.read_text(encoding="utf-8") + "# local edit\n", encoding="utf-8")
+
+    results = {r.path.name: r for r in _rerun_cpp(project_dir)}
+
+    assert results["Dockerfile.format"].status is FileStatus.REPLACE
+    assert results["Dockerfile.format"].detail.startswith("edited since the last run; previous content is in")
+
+
+def test_rerun_reports_file_no_longer_generated_and_keeps_it(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    _edit_and_rerun(project_dir, {"use_app": "true"})
+
+    _, results = _edit_and_rerun(project_dir, {"use_app": "false"})
+
+    assert results["app/CMakeLists.txt"].status is FileStatus.NOT_GENERATED
+    assert (project_dir / "app" / "CMakeLists.txt").exists()
+    _, results = _edit_and_rerun(project_dir, {})
+    assert results["app/CMakeLists.txt"].status is FileStatus.NOT_GENERATED  # reported until it is deleted
+
+
+def test_rerun_reports_outdated_onetime_file_and_leaves_it(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    _edit_and_rerun(project_dir, {"use_taskfile": "true"})
+    taskfile = (project_dir / "Taskfile.yml").read_text(encoding="utf-8")
+
+    _, results = _edit_and_rerun(project_dir, {"clang_format_version": "18"})
+
+    assert results["Taskfile.yml"].status is FileStatus.OUTDATED_ONETIME
+    assert (project_dir / "Taskfile.yml").read_text(encoding="utf-8") == taskfile
+    assert results["LICENSE.txt"].status is FileStatus.SKIPPED_ONETIME
 
 
 # --- updating the atheneum-forge repository itself ---------------------------

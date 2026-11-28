@@ -32,6 +32,8 @@ def _report(run: forge.RunResult, dry_run: bool = False) -> None:
     """Log the result of each file; exit with code 1 if a step failed."""
     if dry_run:
         console_log.info("Dry run: nothing was written. Each line shows the planned action.")
+    for message in run.setting_messages():
+        console_log.info(message)
     for r in run.files:
         console_log.info(f"- {r}")
     if run.step_error:

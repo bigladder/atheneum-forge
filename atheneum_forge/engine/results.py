@@ -21,6 +21,8 @@ class FileStatus(Enum):
     SKIPPED_ONETIME = "SKIPPED (one-time)"
     SKIPPED_NO_SOURCE = "SKIPPED (no source file)"
     SKIPPED_BY_CONFIG = "SKIPPED (skip list)"
+    OUTDATED_ONETIME = "OUTDATED (one-time)"
+    NOT_GENERATED = "NO LONGER GENERATED"
 
 
 CHANGING_STATUSES = {FileStatus.MAKE_DIR, FileStatus.COPY, FileStatus.RENDER, FileStatus.UPDATE, FileStatus.REPLACE}
