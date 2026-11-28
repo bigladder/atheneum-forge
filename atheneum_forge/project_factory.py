@@ -8,6 +8,7 @@ if sys.version_info >= (3, 12):
 else:
     from typing_extensions import override
 
+import dataclasses
 import filecmp
 import logging
 import os
@@ -33,10 +34,6 @@ BACKUP_DIR = Path(".forge") / "backup"
 
 
 logger = logging.getLogger("forge")
-
-
-def underscore(name):
-    return re.sub(r"[-_.]+", "_", name).lower()
 
 
 class ProjectType(str, Enum):
@@ -164,8 +161,13 @@ class GeneratedProject(ABC):
             raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
 
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
-        """Return the directives whose condition parameter, if any, is true in the configuration."""
-        return [d for d in directives if d.condition is None or self.configuration[d.condition]]
+        """Return the directives whose condition parameter, if any, is true in the configuration,
+        with the parameter references in their target paths replaced by configured values."""
+        return [
+            dataclasses.replace(d, to=self.environment.from_string(d.to).render(self.configuration))
+            for d in directives
+            if d.condition is None or self.configuration[d.condition]
+        ]
 
     def _generate_files(self, directives: list[FileDirective], dry_run: bool) -> list[str]:
         """Generate the files of the wanted directives, rendering templates and copying other files."""
@@ -444,34 +446,10 @@ class GeneratedPython(GeneratedProject):
 
         super().__init__(project_path, project_name, force)
 
-    @override
-    def _load_configuration(self, configuration_file: Path) -> None:
-        """Load the configuration and derive the package name from the project name."""
-        super()._load_configuration(configuration_file)
-        self.configuration["package_name"] = underscore(self.configuration["project_name"])
-
     def generate(self, project_path: Path, dry_run: bool = False) -> list[str]:
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        # Generate a package folder with the same name as the project
-        for f in files.collect_source_files(
-            self.source_data_dir,
-            self.target_dir,
-            [FileDirective(source="", to=underscore(self.configuration["project_name"]))],
-        ):
-            result.append(
-                self._process_single_file(
-                    f.from_path,
-                    f.to_path,
-                    "",
-                    file_type_for(f.from_path).strategy,
-                    None,
-                    f.mode,
-                    dry_run,
-                )
-            )
-        # TODO: Add __init__.py under project directory
         result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
 

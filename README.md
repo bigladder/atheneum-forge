@@ -70,8 +70,8 @@ Files within the folder structure that must be customized (e.g. with the project
 
 The manifest is a complete description of every file that comprises a project scaffold. It is validated when it is loaded, and errors name the manifest file and the key. Its sections are:
 * _manifest_version_: the version of the manifest format, currently 1
-* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
-* _template-parameters_: a list of substitution parameters for the templates
+* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`, in which `{{ parameter }}` is replaced by that parameter's value). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
+* _template-parameters_: a list of substitution parameters for the templates. A default may be a value, another parameter's default (`parameter:<name>`), or a derivation: `current_year()`, or `snake_case(<parameter>)`, which lower-cases the parameter's value and joins its words with underscores.
 * _deps_: a set of dictionaries describing submodule dependencies
 
 The `mode` of a file sets what happens when forge runs again on an existing project:

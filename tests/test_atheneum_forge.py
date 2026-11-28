@@ -145,6 +145,16 @@ def test_derive_default_param():
     assert actual == expected
 
 
+def test_derived_default_takes_its_argument_from_the_configuration():
+    defaults = {
+        "package_name": {"type": "str", "default": "snake_case(project_name)"},
+        "project_name": {"type": "str", "default": "fallback"},
+    }
+    assert config.derive_default_parameter(defaults, "package_name") == "fallback"
+    merged = config.merge_defaults_into_config({"project_name": "My-Project.Name"}, defaults)
+    assert merged["package_name"] == "my_project_name"
+
+
 def test_derive_default_parameter_with_src_tree():
     all_files = {
         "README.md",
