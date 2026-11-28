@@ -16,12 +16,12 @@ from atheneum_forge.engine import steps
 from atheneum_forge.engine.errors import ConfigurationInvalidError, ProjectNotFoundError, UnknownLayerError
 from atheneum_forge.engine.manifest import Manifest
 from atheneum_forge.engine.results import FileStatus
-from atheneum_forge.project_factory import GeneratedProject
+from atheneum_forge.project_factory import Project
 
 
 def _bare_project(tmp_path, environment=None):
-    """Build a GeneratedProject without running __init__ (no template/config setup)."""
-    project = GeneratedProject.__new__(GeneratedProject)
+    """Build a Project without running __init__ (no template/config setup)."""
+    project = Project.__new__(Project)
     project.target_dir = tmp_path
     project.environment = environment
     project.do_not_update = set()
@@ -78,7 +78,7 @@ def test_step_commands_follow_manifest_order_options_and_run_kind(tmp_path, monk
 
 
 # ---------------------------------------------------------------------------
-# edit_forge_config (high-priority gap #4)
+# edit_config (high-priority gap #4)
 # ---------------------------------------------------------------------------
 
 
@@ -89,64 +89,63 @@ def _config_project(tmp_path, text, parameters):
     return project, tmp_path / "forge.toml"
 
 
-def test_edit_forge_config_updates_and_uncomments(tmp_path):
+def test_edit_config_updates_and_uncomments(tmp_path):
     project, config_file = _config_project(
         tmp_path,
         'project_name = "Demo"\n# start_year = 2026\n',
         {"project_name": {"type": "str"}, "start_year": {"type": "int"}},
     )
-    project.edit_forge_config({"start_year": "2030"})
+    project.edit_config({"start_year": "2030"})
     contents = config_file.read_text(encoding="utf-8")
     assert "start_year = 2030" in contents  # integers are written unquoted
     assert "# start_year" not in contents  # the comment marker is removed
     assert 'project_name = "Demo"' in contents
 
 
-def test_edit_forge_config_matches_parameter_exactly(tmp_path):
+def test_edit_config_matches_parameter_exactly(tmp_path):
     # "version" must not also clobber "version_major" via a substring match.
     project, config_file = _config_project(
         tmp_path,
         "version = 1\nversion_major = 0\n",
         {"version": {"type": "int"}, "version_major": {"type": "int"}},
     )
-    project.edit_forge_config({"version": "9"})
+    project.edit_config({"version": "9"})
     contents = config_file.read_text(encoding="utf-8")
     assert "version = 9" in contents
     assert "version_major = 0" in contents
 
 
-def test_edit_forge_config_writes_typed_values_and_keeps_other_lines(tmp_path):
+def test_edit_config_writes_typed_values_and_keeps_other_lines(tmp_path):
     project, config_file = _config_project(
         tmp_path,
         '# description = ""\n# use_app = false\nname = "fmt" # <- name of the dependency\n',
         {"description": {"type": "str"}, "use_app": {"type": "bool"}},
     )
-    project.edit_forge_config({"description": "Widget library", "use_app": "true"})
+    project.edit_config({"description": "Widget library", "use_app": "true"})
     contents = config_file.read_text(encoding="utf-8")
     assert 'description = "Widget library"' in contents
     assert "use_app = true" in contents
     assert 'name = "fmt" # <- name of the dependency' in contents
 
 
-def test_edit_forge_config_preserves_lines_when_no_valid_edits(tmp_path):
-    # No valid edits used to drop every parameter line; they must be preserved.
+@pytest.mark.parametrize("name", ["not_a_real_parameter", "package_name"])
+def test_edit_config_rejects_unsettable_parameter_and_keeps_file(tmp_path, name):
+    text = 'project_name = "Demo"\nversion = 1\n'
     project, config_file = _config_project(
         tmp_path,
-        'project_name = "Demo"\nversion = 1\nversion_major = 0\n',
-        {"project_name": {"type": "str"}, "version": {"type": "int"}, "version_major": {"type": "int"}},
+        text,
+        {"project_name": {"type": "str"}, "version": {"type": "int"}, "package_name": {"type": "str", "private": True}},
     )
-    project.edit_forge_config({"not_a_real_parameter": "x"})
-    contents = config_file.read_text(encoding="utf-8")
-    assert 'project_name = "Demo"' in contents
-    assert "version = 1" in contents
-    assert "version_major = 0" in contents
+    with pytest.raises(ConfigurationInvalidError, match=r"\['project_name', 'version'\]"):
+        project.edit_config({name: "x"})
+    assert config_file.read_text(encoding="utf-8") == text
 
 
-def test_edit_forge_config_no_file_is_noop(tmp_path):
-    # With no forge.toml present, the call logs and returns without raising or creating a file.
+def test_edit_config_without_file_raises_project_not_found(tmp_path):
     project = _bare_project(tmp_path)
     project.manifest = Manifest(parameters={"start_year": {"type": "int"}})
-    project.edit_forge_config({"start_year": "2030"})
+    with pytest.raises(ProjectNotFoundError):
+        project.edit_config({"start_year": "2030"})
     assert not (tmp_path / "forge.toml").exists()
 
 
@@ -280,13 +279,13 @@ def test_process_single_file_managed_copy_up_to_date_writes_no_backup(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# GeneratedProject.open: errors for projects that cannot be opened
+# Project.open: errors for projects that cannot be opened
 # ---------------------------------------------------------------------------
 
 
 def test_open_without_configuration_raises_project_not_found(tmp_path):
     with pytest.raises(ProjectNotFoundError):
-        GeneratedProject.open(tmp_path)
+        Project.open(tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -300,4 +299,4 @@ def test_open_without_configuration_raises_project_not_found(tmp_path):
 def test_open_with_unusable_configuration_raises(tmp_path, text, error):
     (tmp_path / "forge.toml").write_text(text, encoding="utf-8")
     with pytest.raises(error):
-        GeneratedProject.open(tmp_path)
+        Project.open(tmp_path)

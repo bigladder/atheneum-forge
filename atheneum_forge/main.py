@@ -28,8 +28,10 @@ from textual.widgets import (
     TabPane,
 )
 
+from . import forge
 from .engine import registry
-from .forge import AtheneumForge
+from .engine.errors import ForgeError
+from .project_factory import Project
 
 logger = logging.getLogger("forge")
 
@@ -70,7 +72,7 @@ class ForgeUI(App):
         self.project_type: str = ""
         self.init_submodules: bool = False
         self.init_repo: bool = False
-        self.forge = AtheneumForge()
+        self.project: Project | None = None
 
     def compose(self) -> ComposeResult:
         self.theme = "nord"
@@ -150,26 +152,32 @@ class ForgeUI(App):
         assert self.project_dir
         assert self.project_subdirectory
         project_path: Path = self.project_dir / self.project_subdirectory
-        project_name = "" if not self.project_name else self.project_name
-        project_type = self.project_type
-        match event.button.id:
-            case "configure_only":  # TODO: modal screen to issue force command
-                self.forge.initialize_configuration(
-                    project_path, project_name, project_type, False, self.init_repo, self.init_submodules, True
-                )
-            case "generate_only":
-                self.forge.generate_project_files(
-                    project_path,
-                    self.init_repo,
-                    self.init_submodules,
-                )
-            case "configure_and_generate":
-                self.forge.initialize_configuration(
-                    project_path, project_name, project_type, True, self.init_repo, self.init_submodules, True
-                )
-                self.query_one("#status_text", Static).update(
-                    f"Project successfully generated at {project_path}. See Log for details."
-                )
+        options = forge.Options(git_init=self.init_repo, submodule_init=self.init_submodules, force=True)
+        status = self.query_one("#status_text", Static)
+        try:
+            match event.button.id:
+                case "configure_only":  # TODO: modal screen to issue force command
+                    self.project = forge.init(project_path, self.project_type, self.project_name, options)
+                    status.update(f"Project configured at {project_path}.")
+                    return
+                case "generate_only":
+                    self.project = forge.open_project(project_path)
+                case "configure_and_generate":
+                    self.project = forge.init(project_path, self.project_type, self.project_name, options)
+                case _:
+                    return
+            run = forge.generate(self.project, options)
+        except ForgeError as err:
+            logger.error(err)
+            status.update(str(err))
+            return
+        for r in run.files:
+            logger.info(f"- {r}")
+        if run.step_error:
+            logger.error(run.step_error)
+            status.update(f"Files generated at {project_path}, but {run.step_error}")
+        else:
+            status.update(f"Project successfully generated at {project_path}. See Log for details.")
 
     async def action_quit(self):
         self.exit()

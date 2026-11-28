@@ -3,7 +3,6 @@
 
 import dataclasses
 import filecmp
-import logging
 import re
 import shutil
 from pathlib import Path
@@ -27,32 +26,23 @@ FORGE_CONFIG = "forge.toml"
 BACKUP_DIR = Path(".forge") / "backup"
 
 
-logger = logging.getLogger("forge")
-
-
-class GeneratedProject:
-    """Generates and updates a project from one layer's manifest and the project's forge.toml configuration.
-
-    Raises:
-        UnknownLayerError: the layer is not in the registry
-        ProjectNotFoundError: no project name is given and the project has no configuration
-        ConfigurationExistsError: a project name is given, the configuration exists, and force is False
-        ConfigurationInvalidError: the configuration does not match the layer's parameters
+class Project:
+    """A project and the layer that generates it: the project's location, its completed forge.toml configuration,
+    and the layer's manifest and templates. Make one with Project.create or Project.open.
     """
 
-    def __init__(self, project_path: Path, layer: str, project_name: str = "", force: bool = False):
-        """Set up project locations and data dictionaries.
+    def __init__(self, project_path: Path, layer: str):
+        """Set up the layer and template environment for the project at project_path, without its configuration.
 
-        With a project name, create the configuration for the layer; without one, read the existing configuration.
+        Raises:
+            UnknownLayerError: the layer is not in the registry
         """
         self.layer = layer
         self.source_data_dir = registry.layer_directory(layer)
         self.manifest = registry.layer_manifest(layer)
         self.target_dir = Path(project_path).resolve()
-        self.target_dir.mkdir(parents=True, exist_ok=True)
+        self.configuration: dict = {}
         self.do_not_update: set[Path] = set()
-
-        configuration_file = self.target_dir / FORGE_CONFIG
 
         # Set up the template environment with all the possible template-containing folders
         template_files = [
@@ -67,32 +57,39 @@ class GeneratedProject:
             undefined=StrictUndefined,
         )
 
-        if not project_name:  # Assume configuration toml exists, find name there
-            if not configuration_file.exists():
-                raise ProjectNotFoundError(
-                    f"No project name given and no existing configuration exists at path {project_path}"
-                )
-            else:
-                self._load_configuration(configuration_file)
-                self.do_not_update = set(
-                    [
-                        Path(self.target_dir, exclude_file).resolve()
-                        for exclude_file in self.configuration.get("skip", [])
-                    ]
-                )
-        elif not configuration_file.exists() or force:  # Create or overwrite existing configuration
-            config_str = forge_config.create_config_toml(
-                {"template-parameters": self.manifest.parameters, "deps": self.manifest.deps}, project_name
-            )
-            with open(configuration_file, "w", encoding="utf-8") as fid:
-                fid.write(config_str)
-            self._load_configuration(configuration_file)
-        else:
-            raise ConfigurationExistsError(f"{configuration_file} already exists. Use --force to overwrite it.")
+    @property
+    def configuration_file(self) -> Path:
+        return self.target_dir / FORGE_CONFIG
 
     @classmethod
-    def open(cls, project_path: Path) -> "GeneratedProject":
-        """Open an existing project with the layer named by project_type in its configuration."""
+    def create(cls, project_path: Path, layer: str, project_name: str, force: bool = False) -> "Project":
+        """Write a new configuration for the layer in project_path, creating the directory if needed.
+
+        Raises:
+            UnknownLayerError: the layer is not in the registry
+            ConfigurationExistsError: the configuration exists and force is False
+        """
+        project = cls(project_path, layer)
+        if project.configuration_file.exists() and not force:
+            raise ConfigurationExistsError(f"{project.configuration_file} already exists. Use --force to overwrite it.")
+        project.target_dir.mkdir(parents=True, exist_ok=True)
+        config_str = forge_config.create_config_toml(
+            {"template-parameters": project.manifest.parameters, "deps": project.manifest.deps}, project_name
+        )
+        with open(project.configuration_file, "w", encoding="utf-8") as fid:
+            fid.write(config_str)
+        project._load_configuration()
+        return project
+
+    @classmethod
+    def open(cls, project_path: Path) -> "Project":
+        """Open an existing project with the layer named by project_type in its configuration.
+
+        Raises:
+            ProjectNotFoundError: the project has no configuration
+            ConfigurationInvalidError: the configuration does not match the layer's parameters
+            UnknownLayerError: project_type names no layer in the registry
+        """
         configuration_file = Path(project_path) / FORGE_CONFIG
         if not configuration_file.is_file():
             raise ProjectNotFoundError(f"No forge configuration exists at {configuration_file}.")
@@ -102,26 +99,24 @@ class GeneratedProject:
             raise ConfigurationInvalidError(f"{configuration_file} is not valid TOML.") from err
         if not isinstance(layer, str):
             raise ConfigurationInvalidError(f"{configuration_file} does not name its project_type.")
-        return cls(project_path, layer)
+        project = cls(project_path, layer)
+        project._load_configuration()
+        return project
 
-    def _check_directories(self, project_path: Path) -> None:
+    def _check_directories(self) -> None:
         """Ensure that the target (project) directory and config file exist.
 
         Raises:
             ProjectNotFoundError: the directory or the config file does not exist
         """
-        configuration_file = project_path / FORGE_CONFIG
-        self.target_dir = configuration_file.parent
-
         if not self.target_dir.exists():
             raise ProjectNotFoundError(f"Project directory {self.target_dir} does not exist.")
-        if not configuration_file.exists():
-            raise ProjectNotFoundError(f"Config file {configuration_file} does not exist.")
-        if not configuration_file.is_file():
-            raise ProjectNotFoundError(f"Config {configuration_file} is not a file.")
+        if not self.configuration_file.is_file():
+            raise ProjectNotFoundError(f"Config file {self.configuration_file} does not exist.")
 
-    def _load_configuration(self, configuration_file: Path) -> None:
+    def _load_configuration(self) -> None:
         """Read the configuration file and complete it with manifest defaults and parameters derived from the tree."""
+        configuration_file = self.configuration_file
         try:
             self.configuration = forge_config.merge_defaults_into_config(
                 forge_config.read_toml(configuration_file),
@@ -130,6 +125,7 @@ class GeneratedProject:
             )
         except (TypeError, RuntimeError, FileNotFoundError) as err:
             raise ConfigurationInvalidError(f"Error while processing {configuration_file}: {err}") from err
+        self.do_not_update = {(self.target_dir / skipped).resolve() for skipped in self.configuration.get("skip", [])}
 
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
         """Return the directives whose condition parameter, if any, is true in the configuration,
@@ -269,21 +265,21 @@ class GeneratedProject:
             typed_value = value.strip().lower() in {"true", "1", "yes", "on"}
         return tomli_w.dumps({parameter: typed_value}).split("=", 1)[1].strip()
 
-    def edit_forge_config(self, edits: dict[str, str]) -> None:
+    def edit_config(self, edits: dict[str, str]) -> None:
+        """Set parameters in the configuration file, then reload the configuration.
+
+        Raises:
+            ConfigurationInvalidError: an edit names a parameter that the layer does not let users set
+            ProjectNotFoundError: the configuration file does not exist
         """
-        Allow programmatic changes to the project configuration file, to take effect before project generation.
-        """
-        configuration_changes: dict[str, str] = {}
-        for key, value in edits.items():
-            if key in self.manifest.parameters and not self.manifest.parameters[key].get("private"):
-                configuration_changes[key] = value
-            else:
-                logger.info("Values may be assigned to the following items:")
-                logger.info(list(self.manifest.parameters.keys()))
-        forge_config_file: Path = self.target_dir / FORGE_CONFIG
+        settable = sorted(name for name, table in self.manifest.parameters.items() if not table.get("private"))
+        unknown = sorted(set(edits) - set(settable))
+        if unknown:
+            raise ConfigurationInvalidError(f"Cannot set {unknown}; the settable parameters are {settable}.")
+        configuration_changes = dict(edits)
+        forge_config_file = self.configuration_file
         if not forge_config_file.is_file():
-            logger.info(f"No configuration file at {forge_config_file}; nothing to edit.")
-            return
+            raise ProjectNotFoundError(f"No configuration file at {forge_config_file}.")
 
         with open(forge_config_file, "r", encoding="utf-8") as config_file:
             lines = config_file.readlines()
@@ -295,9 +291,9 @@ class GeneratedProject:
                     edited.write(f"{parameter} = {self._toml_value(parameter, configuration_changes[parameter])}\n")
                 else:
                     edited.write(line)
-        self._load_configuration(forge_config_file)
+        self._load_configuration()
 
-    def generate(self, project_path: Path, dry_run: bool = False) -> list[FileResult]:
+    def generate(self, dry_run: bool = False) -> list[FileResult]:
         """Generate or update the project's files and return the result for each file."""
-        self._check_directories(project_path)
+        self._check_directories()
         return self._generate_files(self.manifest.files, dry_run)

@@ -19,24 +19,24 @@ from pathlib import Path
 
 import pytest
 
-from atheneum_forge import project_factory
 from atheneum_forge.engine import config
 from atheneum_forge.engine.results import FileResult, FileStatus
+from atheneum_forge.project_factory import Project
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = Path(__file__).resolve().parent / "snapshots"
 
 
 def _generate_cpp(project_dir: Path) -> None:
-    project_factory.GeneratedProject(project_dir, "cpp", "demo").generate(project_dir)
+    Project.create(project_dir, "cpp", "demo").generate()
 
 
 def _generate_python(project_dir: Path) -> None:
-    project_factory.GeneratedProject(project_dir, "python", "demo").generate(project_dir)
+    Project.create(project_dir, "python", "demo").generate()
 
 
 def _rerun_cpp(project_dir: Path) -> list[FileResult]:
-    return project_factory.GeneratedProject.open(project_dir).generate(project_dir)
+    return Project.open(project_dir).generate()
 
 
 def _tree_fingerprint(project_dir: Path) -> dict[str, str]:
@@ -188,7 +188,7 @@ def test_self_update_preserves_repository_pyproject(tmp_path):
     original = config.read_toml(REPO_ROOT / "pyproject.toml")["project"]
     _copy_repository_files(tmp_path)
 
-    project_factory.GeneratedProject(tmp_path, "python", "atheneum-forge").generate(tmp_path)
+    Project.create(tmp_path, "python", "atheneum-forge").generate()
 
     updated_text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
     updated = config.read_toml(tmp_path / "pyproject.toml")["project"]

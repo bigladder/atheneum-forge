@@ -1,17 +1,19 @@
 """CLI tests for atheneum_forge.main_cli.
 
-These lock in the exit codes for each failure path of the `init` and `generate`
-commands, covering the independently-scoped error handling in
-`initialize_configuration`. Constructing a generator only creates/validates the
-config file (no subprocess), and `--no-generate` returns before any git work, so
-these tests are hermetic and do not invoke git.
+These lock in the exit codes for each failure path of the `init` and `generate` commands: every ForgeError from
+the service, and a failed step after generation, exits with code 1. `--no-generate` returns before any step runs,
+and the tests that generate fake run_commands, so these tests do not invoke git.
 """
 
-from typer.testing import CliRunner
+from subprocess import CalledProcessError
 
-from atheneum_forge import main_cli, project_factory
+from typer.testing import CliRunner, Result
+
+from atheneum_forge import forge
+from atheneum_forge.engine import steps
 from atheneum_forge.engine.errors import ProjectNotFoundError
 from atheneum_forge.main_cli import app
+from atheneum_forge.project_factory import Project
 
 runner = CliRunner()
 
@@ -20,23 +22,25 @@ def _init_args(tmp_path, *extra):
     return ["init", str(tmp_path), "demo", "--type", "cpp", *extra]
 
 
-# --- init: deliberate control flow (type not specified) ---------------------
+def _exited_cleanly_with_1(result: Result) -> bool:
+    return result.exit_code == 1 and isinstance(result.exception, SystemExit)
+
+
+# --- init: layer not specified or unknown -----------------------------------
 
 
 def test_init_without_type_exits_1(tmp_path):
-    result = runner.invoke(app, ["init", str(tmp_path), "demo"])  # type defaults to none
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)  # clean Exit, not a leaked error
+    result = runner.invoke(app, ["init", str(tmp_path), "demo"])
+    assert _exited_cleanly_with_1(result)
 
 
 def test_init_with_unknown_type_exits_1(tmp_path):
     result = runner.invoke(app, ["init", str(tmp_path), "demo", "--type", "cobol"])
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
+    assert _exited_cleanly_with_1(result)
     assert not (tmp_path / "forge.toml").exists()
 
 
-# --- init: successful configuration creation --------------------------------
+# --- init: configuration ----------------------------------------------------
 
 
 def test_init_creates_config_and_succeeds(tmp_path):
@@ -45,14 +49,10 @@ def test_init_creates_config_and_succeeds(tmp_path):
     assert (tmp_path / "forge.toml").exists()
 
 
-# --- init step 1: generator construction failures ---------------------------
-
-
 def test_init_existing_config_without_force_exits_1(tmp_path):
     assert runner.invoke(app, _init_args(tmp_path, "--no-generate")).exit_code == 0
-    result = runner.invoke(app, _init_args(tmp_path, "--no-generate"))  # config now exists, no --force
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)  # RuntimeError was caught and converted
+    result = runner.invoke(app, _init_args(tmp_path, "--no-generate"))
+    assert _exited_cleanly_with_1(result)
 
 
 def test_init_existing_config_with_force_succeeds(tmp_path):
@@ -61,33 +61,44 @@ def test_init_existing_config_with_force_succeeds(tmp_path):
     assert result.exit_code == 0
 
 
-def test_init_construction_error_exits_1(tmp_path, monkeypatch):
+def test_init_creation_error_exits_1(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
         raise ProjectNotFoundError("missing project")
 
-    monkeypatch.setattr(project_factory, "GeneratedProject", explode)
+    monkeypatch.setattr(Project, "create", explode)
     result = runner.invoke(app, _init_args(tmp_path, "--no-generate"))
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
+    assert _exited_cleanly_with_1(result)
 
 
-# --- init step 2: generation failure ----------------------------------------
+# --- init and generate: generation ------------------------------------------
 
 
 def test_init_generation_error_exits_1(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
         raise ProjectNotFoundError("project directory does not exist")
 
-    monkeypatch.setattr(main_cli, "generate_project_files", explode)
-    result = runner.invoke(app, _init_args(tmp_path))  # generate is on by default
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
+    monkeypatch.setattr(forge, "generate", explode)
+    result = runner.invoke(app, _init_args(tmp_path))
+    assert _exited_cleanly_with_1(result)
 
 
-# --- generate: unknown project type -----------------------------------------
+def test_step_failure_reports_files_and_exits_1(tmp_path, monkeypatch):
+    def explode(commands):
+        raise CalledProcessError(1, "git init")
+
+    monkeypatch.setattr(steps, "run_commands", explode)
+    result = runner.invoke(app, _init_args(tmp_path))
+    assert _exited_cleanly_with_1(result)
+    assert (tmp_path / "CMakeLists.txt").exists()
 
 
-def test_generate_unknown_project_type_exits_1(tmp_path):
-    result = runner.invoke(app, ["generate", str(tmp_path)])  # no forge.toml -> type none
-    assert result.exit_code == 1
-    assert isinstance(result.exception, SystemExit)
+def test_generate_without_project_exits_1(tmp_path):
+    result = runner.invoke(app, ["generate", str(tmp_path)])
+    assert _exited_cleanly_with_1(result)
+
+
+def test_generate_dry_run_writes_nothing(tmp_path):
+    assert runner.invoke(app, _init_args(tmp_path, "--no-generate")).exit_code == 0
+    result = runner.invoke(app, ["generate", str(tmp_path), "--dry-run"])
+    assert result.exit_code == 0
+    assert not (tmp_path / "CMakeLists.txt").exists()
