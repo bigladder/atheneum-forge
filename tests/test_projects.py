@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from atheneum_forge.engine import config
+from atheneum_forge.engine.errors import ConfigurationInvalidError
 from atheneum_forge.engine.record import RecordedFile, content_hash, read_record
 from atheneum_forge.engine.results import FileResult, FileStatus
 from atheneum_forge.project_factory import Project
@@ -260,6 +261,30 @@ def test_rerun_reports_outdated_onetime_file_and_leaves_it(tmp_path):
     assert results["Taskfile.yml"].status is FileStatus.OUTDATED_ONETIME
     assert (project_dir / "Taskfile.yml").read_text(encoding="utf-8") == taskfile
     assert results["LICENSE.txt"].status is FileStatus.SKIPPED_ONETIME
+
+
+@pytest.mark.parametrize(
+    "old, new, message",
+    [
+        ('project_name = "demo"', 'project_name = "renamed"', "cannot rename"),
+        ('project_type = "cpp"', 'project_type = "python"', "cannot change the type"),
+    ],
+)
+def test_rerun_refuses_changed_identity(tmp_path, old, new, message):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    config_file = project_dir / "forge.toml"
+    config_file.write_text(config_file.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+    before = _tree_fingerprint(project_dir)
+
+    with pytest.raises(ConfigurationInvalidError, match=message):
+        Project.open(project_dir).generate(dry_run=True)
+    with pytest.raises(ConfigurationInvalidError, match=message):
+        Project.open(project_dir).generate()
+    assert _tree_fingerprint(project_dir) == before
+
+    (project_dir / ".forge" / "record.toml").unlink()
+    Project.open(project_dir).generate()
 
 
 # --- updating the atheneum-forge repository itself ---------------------------

@@ -19,7 +19,15 @@ from .engine.file_types import file_type_for
 from .engine.files import ProjectFile
 from .engine.manifest import FileDirective
 from .engine.plan import PlannedFile, apply_plan
-from .engine.record import Record, RecordedFile, content_hash, forge_version, read_record, write_record
+from .engine.record import (
+    RECORD_FILE,
+    Record,
+    RecordedFile,
+    content_hash,
+    forge_version,
+    read_record,
+    write_record,
+)
 from .engine.results import FileResult, FileStatus
 
 FORGE_CONFIG = "forge.toml"
@@ -234,6 +242,30 @@ class Project:
             if record.settings.get(name) != current.get(name)
         }
 
+    def _check_identity(self, record: Record | None) -> None:
+        """Ensure that the project has the name and layer of the recorded run.
+
+        Raises:
+            ConfigurationInvalidError: the project name or the layer differs from the record
+        """
+        if record is None:
+            return
+        remedy = (
+            f"Restore it in {self.configuration_file}, or delete {self.target_dir / RECORD_FILE} "
+            "to treat the project as new."
+        )
+        recorded_name = record.settings.get("project_name")
+        if recorded_name is not None and recorded_name != self.configuration.get("project_name"):
+            raise ConfigurationInvalidError(
+                f"project_name was {recorded_name!r} at the last run and is now "
+                f"{self.configuration.get('project_name')!r}; forge cannot rename a project. {remedy}"
+            )
+        if record.layers and record.layers != [self.layer]:
+            raise ConfigurationInvalidError(
+                f"project_type was {', '.join(record.layers)!r} at the last run and is now {self.layer!r}; "
+                f"forge cannot change the type of a project. {remedy}"
+            )
+
     def _record_run(self, planned: list[PlannedFile], previous: Record | None) -> None:
         """Write the record of a run that applied planned.
 
@@ -327,9 +359,14 @@ class Project:
         """Plan the project's files and, unless dry_run is set, apply the plan and record the run.
 
         Returns the result for each file.
+
+        Raises:
+            ProjectNotFoundError: the project directory or its configuration does not exist
+            ConfigurationInvalidError: the project name or layer differs from the record of the last run
         """
         self._check_directories()
         record = read_record(self.target_dir)
+        self._check_identity(record)
         planned = self.plan(record)
         if dry_run:
             return [p.result() for p in planned]
