@@ -240,6 +240,20 @@ def test_setup_vendor():
     assert actual == expected
 
 
+def test_vendor_step_reports_folders_no_dependency_names(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(console_log, "propagate", True)
+    (tmp_path / "vendor" / "fmt").mkdir(parents=True)
+    (tmp_path / "vendor" / "old_library").mkdir()
+    config = {"deps": [{"name": "fmt", "git_url": "u", "git_checkout": "main"}]}
+
+    with caplog.at_level(logging.WARNING, logger="forge"):
+        commands = steps.vendor_submodules(tmp_path, config)
+
+    assert commands == []
+    assert "old_library" in caplog.text
+    assert "fmt" not in caplog.text
+
+
 def test_render_copyright_template():
     year = datetime.now().year
     start_year = 2020

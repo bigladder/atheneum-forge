@@ -102,6 +102,16 @@ def init_pre_commit_uv(target_directory: Path, config: dict) -> list:
     return [{"dir": target_directory, "cmds": ["uv run pre-commit install"]}]
 
 
+def vendor_submodules(target_directory: Path, config: dict) -> list:
+    """Return the commands that add the configured dependencies; warn about vendor folders no dependency names."""
+    listed = {dep["name"] for dep in config.get("deps", [])}
+    vendor = target_directory / "vendor"
+    if vendor.is_dir():
+        for folder in sorted(p for p in vendor.iterdir() if p.is_dir() and p.name not in listed):
+            log.warning(f"{folder} is not a dependency in forge.toml; remove its submodule if it is no longer used.")
+    return setup_vendor(config, target_directory)
+
+
 @dataclass(frozen=True)
 class Step:
     """A built-in step that a manifest names in its steps list.
@@ -119,7 +129,7 @@ class Step:
 STEPS = {
     "git-init": Step(init_git_repo, GIT_INIT, every_run=False),
     "pre-commit-uv": Step(init_pre_commit_uv, GIT_INIT, every_run=False),
-    "vendor-submodules": Step(lambda target, config: setup_vendor(config, target), SUBMODULE_INIT, every_run=True),
+    "vendor-submodules": Step(vendor_submodules, SUBMODULE_INIT, every_run=True),
 }
 
 

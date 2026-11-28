@@ -83,3 +83,18 @@ def test_git_failure_does_not_abort(tmp_path, monkeypatch):
     # Should return normally despite the git failure; the config file is still produced.
     forge.initialize_configuration(tmp_path, "demo", type=CPP)
     assert (tmp_path / "forge.toml").exists()
+
+
+# --- update -----------------------------------------------------------------
+
+
+def test_update_adds_dependencies_without_initialization_steps(tmp_path, monkeypatch):
+    AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP, generate=False)
+    commands: list[str] = []
+    monkeypatch.setattr(steps, "run_commands", lambda batch: commands.extend(c for b in batch for c in b["cmds"]))
+
+    AtheneumForge().update_project_files(tmp_path)
+
+    assert (tmp_path / "CMakeLists.txt").exists()
+    assert "git submodule add https://github.com/fmtlib/fmt.git vendor/fmt" in commands
+    assert not [c for c in commands if c.startswith(("git init", "uv run pre-commit"))]

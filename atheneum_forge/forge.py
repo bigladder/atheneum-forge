@@ -82,12 +82,13 @@ class AtheneumForge:
             # files are already generated; the repo is usable, so don't abort
 
     def generate_project_files(  # type: ignore
-        self, project_path: Path, git_init: bool = True, submodule_init: bool = True
+        self, project_path: Path, git_init: bool = True, submodule_init: bool = True, initializing: bool = True
     ) -> None:
         """
         (Re-)Generate project from template files.
         If initialize submodules is True, the config path must be within a git repo.
         Initializing submodules will set up the vendor directory.
+        Steps that run only at initialization are skipped unless initializing is True.
         """
         if not self.generator:
             type = project_factory.GeneratedProject.get_project_type(project_path)
@@ -105,21 +106,21 @@ class AtheneumForge:
             )
 
         if submodule_init:
-            self._git_init()
-            self._submodule_init()
+            self._git_init(initializing)
+            self._submodule_init(initializing)
         elif git_init:
-            self._git_init()
+            self._git_init(initializing)
 
-    def _submodule_init(self):
+    def _submodule_init(self, initializing: bool) -> None:
         try:
-            steps.run_commands(self.generator.step_commands({steps.SUBMODULE_INIT}))  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.SUBMODULE_INIT}, initializing))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
 
-    def _git_init(self):
+    def _git_init(self, initializing: bool) -> None:
         try:
-            steps.run_commands(self.generator.step_commands({steps.GIT_INIT}))  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.GIT_INIT}, initializing))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
@@ -128,12 +129,12 @@ class AtheneumForge:
         self,
         project_path: Path,
     ) -> None:
-        """Shorthand command that calls generate under the hood.
+        """Generate the project files again and run the steps that run on every run, such as adding new dependencies.
 
         Args:
             project_path
         """
-        return self.generate_project_files(project_path, False, False)
+        return self.generate_project_files(project_path, git_init=False, submodule_init=True, initializing=False)
 
     def add_owner_copyright(self, source_path: Path) -> None:
         env = Environment(loader=FileSystemLoader(Path(__file__).parent, encoding="utf-8"), keep_trailing_newline=True)
