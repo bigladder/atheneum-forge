@@ -27,7 +27,7 @@ def _bare_cpp(tmp_path, environment=None):
 
 
 # ---------------------------------------------------------------------------
-# _is_git_repo (high-priority gap #3)
+# steps.is_git_repo (high-priority gap #3)
 #
 # run_commands is faked so the comparison logic is tested deterministically
 # across platforms; the previous code compared raw stdout (trailing newline,
@@ -36,26 +36,42 @@ def _bare_cpp(tmp_path, environment=None):
 
 
 def test_is_git_repo_true_ignores_trailing_newline(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
-    # git appends a newline; the method must still match the current directory.
+    # git appends a newline; the function must still match the current directory.
     monkeypatch.setattr(steps, "run_commands", lambda commands: [os.getcwd() + "\n"])
-    assert project._is_git_repo() is True
+    assert steps.is_git_repo(tmp_path) is True
 
 
 def test_is_git_repo_false_when_toplevel_differs(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
     monkeypatch.setattr(steps, "run_commands", lambda commands: [os.path.join(os.getcwd(), "nested") + "\n"])
-    assert project._is_git_repo() is False
+    assert steps.is_git_repo(tmp_path) is False
 
 
 def test_is_git_repo_false_on_called_process_error(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
-
     def explode(commands):
         raise CalledProcessError(128, "git rev-parse")
 
     monkeypatch.setattr(steps, "run_commands", explode)
-    assert project._is_git_repo() is False
+    assert steps.is_git_repo(tmp_path) is False
+
+
+def test_step_commands_follow_manifest_order_options_and_run_kind(tmp_path, monkeypatch):
+    project = _bare_cpp(tmp_path)
+    project.configuration = {"deps": [{"name": "fmt", "git_url": "u", "git_checkout": "main"}]}
+    project.manifest = Manifest(steps=["git-init", "pre-commit-uv", "vendor-submodules"])
+    monkeypatch.setattr(steps, "is_git_repo", lambda target_directory: False)
+
+    def commands(options, initializing=True):
+        return [cmd for c in project.step_commands(options, initializing) for cmd in c["cmds"]]
+
+    assert commands({steps.GIT_INIT}) == [
+        "git init --initial-branch=main",
+        "git add .",
+        'git commit -m "Initial commit"',
+        "uv run pre-commit install",
+    ]
+    assert commands({steps.SUBMODULE_INIT})[0] == "git submodule add u vendor/fmt"
+    assert commands({steps.GIT_INIT}, initializing=False) == []
+    assert commands({steps.SUBMODULE_INIT}, initializing=False)[0] == "git submodule add u vendor/fmt"
 
 
 # ---------------------------------------------------------------------------

@@ -1,4 +1,5 @@
 manifest_version = 1
+steps = ["git-init", "pre-commit-uv"]
 files = [
   {from="", to="{{ package_name }}"},
   {from="", to="test", mode="onetime"},

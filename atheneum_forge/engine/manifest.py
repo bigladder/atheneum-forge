@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config as forge_config
+from . import steps
 
 MANIFEST_VERSION = 1
 TO_PATH_VARIABLE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -21,7 +22,7 @@ DIRECTIVE_KEYS = {"from", "to", "oname", "mode", "add_owner_copyright", "if"}
 FILE_MODES = ("managed", "merge", "onetime")
 DEFAULT_FILE_MODE = "merge"
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
-TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps"}
+TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps", "steps"}
 
 
 class ManifestError(RuntimeError):
@@ -52,13 +53,15 @@ class FileDirective:
 
 @dataclass
 class Manifest:
-    """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes."""
+    """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes.
+    `steps` names the built-in steps of engine.steps that run after files are generated, in order."""
 
     path: Path = Path()
     version: int = MANIFEST_VERSION
     files: list[FileDirective] = field(default_factory=list)
     parameters: dict[str, dict] = field(default_factory=dict)
     deps: list[dict] = field(default_factory=list)
+    steps: list[str] = field(default_factory=list)
 
 
 def load_manifest(manifest_path: Path) -> Manifest:
@@ -81,6 +84,7 @@ def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
         files=_parse_directives(data.get("files", []), "files", parameters, source_dir, manifest_path),
         parameters=parameters,
         deps=_parse_deps(data.get("deps", []), manifest_path),
+        steps=_parse_steps(data.get("steps", []), manifest_path),
     )
 
 
@@ -232,3 +236,12 @@ def _parse_deps(entries: Any, manifest_path: Path) -> list[dict]:
         if "link_library_spec" in entry:
             _check_type(entry["link_library_spec"], str, manifest_path, f"{key}.link_library_spec")
     return entries
+
+
+def _parse_steps(names: Any, manifest_path: Path) -> list[str]:
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ManifestError(manifest_path, "steps", "must be a list of step names")
+    for index, name in enumerate(names):
+        if name not in steps.STEPS:
+            raise ManifestError(manifest_path, f"steps[{index}]", f"{name!r} is not one of {sorted(steps.STEPS)}")
+    return names

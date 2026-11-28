@@ -1,23 +1,14 @@
 # SPDX-FileCopyrightText: © 2025 Big Ladder Software <info@bigladdersoftware.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-import sys
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
-
 import dataclasses
 import filecmp
 import logging
-import os
 import re
 import shutil
 from abc import ABC, abstractmethod
 from enum import Enum
 from pathlib import Path
-from subprocess import CalledProcessError
 
 import tomli_w
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
@@ -290,39 +281,9 @@ class GeneratedProject(ABC):
             prefix = f"{'DRY-RUN(render)':<{width}}: "
         return f"{prefix}{to_path}"
 
-    def _is_git_repo(self) -> bool:
-        cmd = [
-            {
-                "dir": Path(self.target_dir),
-                "cmds": [
-                    "git rev-parse --show-toplevel",
-                ],
-            }
-        ]
-
-        try:
-            toplevel = steps.run_commands(cmd)[0]
-            logger.debug("_is_git_repo: toplevel: %s", toplevel)
-            logger.debug("_is_git_repo: os.getcwd(): %s", os.getcwd())
-            # git emits a trailing newline and forward-slash paths; normalize before comparing.
-            return Path(toplevel.strip()) == Path(os.getcwd())
-        except CalledProcessError:
-            return False
-
-    def init_git_repo(self) -> list:
-        """
-        Return the list of commands required to initialize a git repo. See setup_vendor for structure.
-        """
-        return (
-            [
-                {
-                    "dir": Path(self.target_dir),
-                    "cmds": ["git init --initial-branch=main", "git add .", 'git commit -m "Initial commit"'],
-                }
-            ]
-            if not self._is_git_repo()
-            else []
-        )
+    def step_commands(self, options: set[str], initializing: bool = True) -> list:
+        """Return the commands of the manifest's steps that options enable and that run now."""
+        return steps.step_commands(self.manifest.steps, self.target_dir, self.configuration, options, initializing)
 
     def _toml_value(self, parameter: str, value: str) -> str:
         """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
@@ -363,18 +324,6 @@ class GeneratedProject(ABC):
         self._load_configuration(forge_config_file)
 
     @abstractmethod
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        pass
-
-    @abstractmethod
-    def init_submodules(self) -> list:
-        """Return the commands to initialize git submodules."""
-        pass
-
-    @abstractmethod
     def generate(self, project_path: Path, dry_run: bool) -> list[str]:
         pass
 
@@ -403,25 +352,6 @@ class GeneratedCPP(GeneratedProject):
         self._check_directories(project_path)
         result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
-
-    @override
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        return [
-            # {
-            #     "dir": Path(self.target_dir),
-            #     "cmds": [
-            #         "uvx pre-commit install",
-            #     ],
-            # }
-        ]
-
-    @override
-    def init_submodules(self) -> list:
-        """Return the commands to initialize git submodules."""
-        return steps.setup_vendor(self.configuration, self.target_dir)
 
 
 class GeneratedPython(GeneratedProject):
@@ -452,21 +382,3 @@ class GeneratedPython(GeneratedProject):
         self._check_directories(project_path)
         result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
-
-    @override
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        return [
-            {
-                "dir": Path(self.target_dir),
-                "cmds": [
-                    "uv run pre-commit install",  # uv run syncs the venv first, so pre-commit gets installed
-                ],
-            }
-        ]
-
-    @override
-    def init_submodules(self) -> list:
-        return []

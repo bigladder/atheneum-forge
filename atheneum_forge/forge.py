@@ -112,14 +112,14 @@ class AtheneumForge:
 
     def _submodule_init(self):
         try:
-            steps.run_commands(self.generator.init_submodules())  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.SUBMODULE_INIT}))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
 
     def _git_init(self):
         try:
-            steps.run_commands(self.generator.init_git_repo() + self.generator.init_pre_commit())  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.GIT_INIT}))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err

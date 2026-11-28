@@ -83,6 +83,8 @@ def test_error_names_manifest_and_key(tmp_path):
         ({"template-parameters": {"n": {"type": "int", "default": "current_year(project_name)"}}}, "n.default"),
         ({"files": [{"from": "LICENSE.txt", "to": "{{ package }}"}]}, "files[0].to"),
         ({"deps": [{"name": "fmt", "git_url": "u"}]}, "deps[0].git_checkout"),
+        ({"steps": ["git-ini"]}, "steps[0]"),
+        ({"steps": "git-init"}, "steps"),
     ],
 )
 def test_invalid_manifest_is_rejected(tmp_path, tables, key):

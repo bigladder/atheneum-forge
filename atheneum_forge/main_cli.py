@@ -48,13 +48,13 @@ def generate_project_files(  # type: ignore
 
     if git_init:
         try:
-            steps.run_commands(generator.init_git_repo() + generator.init_pre_commit())  # type: ignore
+            steps.run_commands(generator.step_commands({steps.GIT_INIT}))  # type: ignore
         except CalledProcessError as err:
             console_log.error(err)
 
     if submodule_init:
         try:
-            steps.run_commands(generator.init_submodules())  # type: ignore
+            steps.run_commands(generator.step_commands({steps.SUBMODULE_INIT}))  # type: ignore
         except CalledProcessError as err:
             console_log.error(err)
 
