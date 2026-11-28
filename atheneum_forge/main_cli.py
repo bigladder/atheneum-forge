@@ -9,7 +9,7 @@ import typer
 from typing_extensions import Annotated
 
 from atheneum_forge import project_factory
-from atheneum_forge.engine import steps
+from atheneum_forge.engine import registry, steps
 
 console_log = logging.getLogger("forge")
 
@@ -23,7 +23,7 @@ def generate_project_files(  # type: ignore
     submodule_init: Annotated[
         bool, typer.Option(help="Initialize git submodules in project vendor directory, if applicable.")
     ] = True,
-    generator=None,  # Can't type with the abc class
+    generator=None,  # a GeneratedProject from init; untyped because Typer cannot parse that type
 ) -> None:
     """
     (Re-)Generate project from template files.
@@ -31,14 +31,11 @@ def generate_project_files(  # type: ignore
     Initializing submodules will set up the vendor directory.
     """
     if not generator:
-        type = project_factory.GeneratedProject.get_project_type(project_path)
-        if type == project_factory.ProjectType.cpp:
-            generator = project_factory.GeneratedCPP(project_path)
-        elif type == project_factory.ProjectType.python:
-            generator = project_factory.GeneratedPython(project_path)
-        else:
-            console_log.error("Project type was not found.")
-            raise typer.Exit(1)
+        try:
+            generator = project_factory.GeneratedProject.open(project_path)
+        except (FileNotFoundError, RuntimeError) as err:  # no configuration, or no known project type in it
+            console_log.error(f"Project could not be opened: {err}")
+            raise typer.Exit(1) from err
 
     result = generator.generate(project_path)  # type: ignore
     for r in result:
@@ -59,14 +56,11 @@ def generate_project_files(  # type: ignore
             console_log.error(err)
 
 
-ProjType = project_factory.ProjectType
-
-
 @app.command("init")
 def initialize_configuration(  # noqa: PLR0913, PLR0917
     project_path: Annotated[Path, typer.Argument(help="Directory location of the new project.")],
     project_name: Annotated[str, typer.Argument(help="Name of the project.")],
-    type: ProjType = ProjType.none,
+    type: Annotated[str, typer.Option(help=f"Project type: one of {', '.join(registry.layer_names())}.")] = "",
     generate: Annotated[
         bool, typer.Option(help="Automatically generate project files alongside configuration.")
     ] = True,
@@ -81,7 +75,7 @@ def initialize_configuration(  # noqa: PLR0913, PLR0917
     configuation files will not be overwritten without the --force flag.)
     """
     # Deliberate control flow: keep OUT of any try so it can't be swallowed.
-    if type == ProjType.none:
+    if not type:
         # We'd like 'type' to be specified as an optional argument, but a "valid" default could have
         # unintended consequences.
         console_log.info("Please specify a valid type (use [red]--help[/red] for options).")
@@ -89,16 +83,11 @@ def initialize_configuration(  # noqa: PLR0913, PLR0917
 
     # Step 1: construct the generator (creates/validates the config file).
     try:
-        if type == ProjType.cpp:
-            generator: project_factory.GeneratedProject = project_factory.GeneratedCPP(
-                project_path, project_name, force
-            )
-        else:  # ProjType.python
-            generator = project_factory.GeneratedPython(project_path, project_name, force)
+        generator = project_factory.GeneratedProject(project_path, type, project_name, force)
     except FileNotFoundError as err:  # missing source dir, or no name and no existing config
         console_log.error(f"Could not locate project sources or configuration: {err}")
         raise typer.Exit(code=1) from err
-    except RuntimeError as err:  # config exists without --force, or config processing failed
+    except RuntimeError as err:  # unknown type, config exists without --force, or config processing failed
         console_log.error(err)
         raise typer.Exit(code=1) from err
 

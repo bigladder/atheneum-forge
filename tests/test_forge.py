@@ -16,7 +16,7 @@ from atheneum_forge import project_factory
 from atheneum_forge.engine import steps
 from atheneum_forge.forge import AtheneumForge
 
-CPP = project_factory.ProjectType.cpp
+CPP = "cpp"
 
 
 # --- deliberate control flow ------------------------------------------------
@@ -26,6 +26,11 @@ def test_invalid_type_raises_runtimeerror(tmp_path):
     forge = AtheneumForge()
     with pytest.raises(RuntimeError):
         forge.initialize_configuration(tmp_path, "demo")  # type defaults to none
+
+
+def test_unknown_type_raises_runtimeerror(tmp_path):
+    with pytest.raises(RuntimeError, match="cobol"):
+        AtheneumForge().initialize_configuration(tmp_path, "demo", type="cobol", generate=False)
 
 
 # --- step 1: generator construction -----------------------------------------
@@ -54,7 +59,7 @@ def test_construction_filenotfound_propagates(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
         raise FileNotFoundError("missing source directory")
 
-    monkeypatch.setattr(project_factory, "GeneratedCPP", explode)
+    monkeypatch.setattr(project_factory, "GeneratedProject", explode)
     with pytest.raises(FileNotFoundError):
         AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP, generate=False)
 
@@ -73,7 +78,7 @@ def test_generation_error_propagates(tmp_path, monkeypatch):
 
 def test_git_failure_does_not_abort(tmp_path, monkeypatch):
     # Stub generation so the test focuses purely on the git-init step.
-    monkeypatch.setattr(project_factory.GeneratedCPP, "generate", lambda self, project_path, dry_run=False: [])
+    monkeypatch.setattr(project_factory.GeneratedProject, "generate", lambda self, project_path, dry_run=False: [])
 
     def explode(commands):
         raise CalledProcessError(1, "git")

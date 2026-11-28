@@ -26,23 +26,21 @@ class AtheneumForge:
         self,
         project_path: Path,
         project_name: str,
-        type: project_factory.ProjectType = project_factory.ProjectType.none,
+        type: str = "",
         generate: bool = True,
         git_init: bool = True,
         submodule_init: bool = True,
         force: bool = False,
     ) -> None:
         """
-        Generate a directory and empty config file for the given project type. (Existing
-        configuation files will not be overwritten without the --force flag.)
+        Generate a directory and empty config file for the given project type, which names a layer in the
+        registry. (Existing configuation files will not be overwritten without the --force flag.)
         """
-        ProjType = project_factory.ProjectType
-
         if not project_name:
             project_name = Path(project_path).resolve().name  # normalized or raw?
 
         # Deliberate control flow: invalid type is a usage error, raised directly (not wrapped).
-        if type == ProjType.none:
+        if not type:
             # We'd like 'type' to be specified as an optional argument, but a "valid" default could have
             # unintended consequences.
             logger.error("Please specify a valid type (use [red]--help[/red] for options).")
@@ -50,14 +48,11 @@ class AtheneumForge:
 
         # Step 1: construct the generator (creates/validates the config file).
         try:
-            if type == ProjType.cpp:
-                self.generator = project_factory.GeneratedCPP(project_path, project_name, force)
-            else:  # ProjType.python
-                self.generator = project_factory.GeneratedPython(project_path, project_name, force)
+            self.generator = project_factory.GeneratedProject(project_path, type, project_name, force)
         except FileNotFoundError as err:  # missing sources, or no name and no existing config
             logger.error(f"Could not locate project sources or configuration: {err}")
             raise
-        except RuntimeError as err:  # config exists without force, or config processing failed
+        except RuntimeError as err:  # unknown type, config exists without force, or config processing failed
             logger.error(err)
             raise
 
@@ -91,15 +86,9 @@ class AtheneumForge:
         Steps that run only at initialization are skipped unless initializing is True.
         """
         if not self.generator:
-            type = project_factory.GeneratedProject.get_project_type(project_path)
-            if type == project_factory.ProjectType.cpp:
-                self.generator = project_factory.GeneratedCPP(project_path)
-            elif type == project_factory.ProjectType.python:
-                self.generator = project_factory.GeneratedPython(project_path)
-            else:
-                logger.error("Project type was not found.")
+            self.generator = project_factory.GeneratedProject.open(project_path)
 
-        result = self.generator.generate(project_path)  # type: ignore
+        result = self.generator.generate(project_path)
         for r in result:
             logger.info(
                 f"- {r}",

@@ -28,6 +28,13 @@ def test_init_without_type_exits_1(tmp_path):
     assert isinstance(result.exception, SystemExit)  # clean Exit, not a leaked error
 
 
+def test_init_with_unknown_type_exits_1(tmp_path):
+    result = runner.invoke(app, ["init", str(tmp_path), "demo", "--type", "cobol"])
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert not (tmp_path / "forge.toml").exists()
+
+
 # --- init: successful configuration creation --------------------------------
 
 
@@ -57,7 +64,7 @@ def test_init_construction_filenotfound_exits_1(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
         raise FileNotFoundError("missing source directory")
 
-    monkeypatch.setattr(project_factory, "GeneratedCPP", explode)
+    monkeypatch.setattr(project_factory, "GeneratedProject", explode)
     result = runner.invoke(app, _init_args(tmp_path, "--no-generate"))
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)

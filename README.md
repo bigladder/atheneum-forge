@@ -56,7 +56,7 @@ to use the public interface.
 
 ## For developers
 
-For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Each language pack consists of three conceptual pieces:
+For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a project type named after the folder; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. Each language pack consists of three conceptual pieces:
 
 **Project directory tree**
 
