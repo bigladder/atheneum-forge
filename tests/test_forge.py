@@ -85,7 +85,7 @@ def test_dry_run_writes_nothing_and_runs_no_steps(tmp_path, monkeypatch):
     commands = _record_commands(monkeypatch)
     run = forge.generate(forge.init(tmp_path, CPP, "demo"), forge.Options(dry_run=True))
 
-    assert not (tmp_path / "CMakeLists.txt").exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["forge.toml"]
     assert {r.status for r in run.files} >= {FileStatus.MAKE_DIR, FileStatus.COPY, FileStatus.RENDER}
     assert commands == []
 
