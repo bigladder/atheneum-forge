@@ -158,7 +158,7 @@ def merge_defaults_into_config(config: dict, manifest_defaults: dict, target_fil
     for p in config.keys():  # noqa: PLC0206
         if p not in manifest_defaults:
             if p not in UNDEFAULTED_PARAMETERS:
-                log.warn(f"Unrecognized key '{p}' in config")
+                log.warning(f"Unrecognized key '{p}' in config")
             else:
                 result[p] = config[p]
         else:
@@ -171,7 +171,7 @@ def merge_defaults_into_config(config: dict, manifest_defaults: dict, target_fil
                     raise TypeError(type_error)
                 if data_type.startswith("int") and (not isinstance(v, int) or isinstance(v, bool)):
                     raise TypeError(type_error)
-                if data_type == "int:>=0" and v < 0:
+                if data_type == "int:>=0" and isinstance(v, int) and v < 0:
                     raise TypeError(type_error)
                 if data_type == "bool" and not isinstance(v, bool):
                     raise TypeError(type_error)
