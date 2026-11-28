@@ -58,7 +58,7 @@ to use the public interface.
 
 ## For developers
 
-For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a project type named after the folder; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. Each language pack consists of three conceptual pieces:
+For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a layer named after the folder. A layer that is not a mix-in is a project type; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. Each language pack consists of three conceptual pieces:
 
 **Project directory tree**
 
@@ -72,7 +72,9 @@ Files within the folder structure that must be customized (e.g. with the project
 
 The manifest is a complete description of every file that comprises a project scaffold. It is validated when it is loaded, and errors name the manifest file and the key. Its sections are:
 * _manifest_version_: the version of the manifest format, currently 1
-* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`, in which `{{ parameter }}` is replaced by that parameter's value). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
+* _extends_: a list of the layers whose manifests come before this one. Their parameters may be named in this manifest.
+* _mix_in_: true for a layer that adds to a project type and is not a project type itself
+* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`, in which `{{ parameter }}` is replaced by that parameter's value). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), `if` (the name of a bool parameter that must be true for the file to be generated), and `override` (replace the file that an earlier layer generates at the same path).
 * _template-parameters_: a list of substitution parameters for the templates. A default may be a value, another parameter's default (`parameter:<name>`), or a derivation: `current_year()`, or `snake_case(<parameter>)`, which lower-cases the parameter's value and joins its words with underscores.
 * _deps_: a set of dictionaries describing submodule dependencies
 * _steps_: the built-in steps to run after files are generated, in order. `git-init` creates a git repository with an initial commit, and `pre-commit-uv` installs the pre-commit hooks; both run only when a project is initialized with the git option. `vendor-submodules` runs on every run, including updates, when the submodule option is set: it adds each dependency in _deps_ that is not yet present as a git submodule under _vendor/_, and warns about folders in _vendor/_ that no dependency names.
@@ -85,6 +87,8 @@ The `mode` of a file sets what happens when forge runs again on an existing proj
 After each run that writes files, forge keeps a record of the run in _.forge/record.toml_: the forge version, the layer, the settings, and a hash (a short fingerprint of the content) of each generated file. The next run compares against the record to report changed settings, edited managed files, outdated one-time files, and files that the current settings no longer generate. Files that are no longer generated are left in place and reported on every run until they are deleted. forge refuses to run when _project_name_ or _project_type_ differs from the record, since it cannot rename a project or change its type; deleting the record makes forge treat the project as new. The record belongs in version control with the project; _.forge/backup/_ does not.
 
 The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
+
+A project's layers are combined in order, each after the layers it extends and each once. A later layer may change the default of a parameter that an earlier layer declares, but not its type. Steps are combined in order, each once, and a later layer's dependency replaces an earlier one of the same name. When several layers generate the same file, the last of them must set `override`; this is how a layer that extends two others settles the files they both generate. Each template is read from its own layer.
 
 This repository is itself a project of the Python layer. Its _forge.toml_ sets `version_from_git_tags = true`, so the version comes from git tags, and skips the files the repository maintains by hand, whose comments and formatting a merge would drop. To update the repository from its own layer, run _uv run forge-cli update ._ from the top directory.
 

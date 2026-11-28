@@ -187,9 +187,11 @@ def test_edit_config_restores_file_when_configuration_does_not_load(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def _apply_single_file(project, source, dest, mode="merge", copyright_text="", template=False):
-    """Plan one file and apply the plan, returning the result."""
-    planned = project._plan_single_file(ProjectFile(source, dest, mode, bool(copyright_text), template), copyright_text)
+def _apply_single_file(project, source, dest, mode="merge", copyright_text="", template_name=""):  # noqa: PLR0913, PLR0917
+    """Plan one file and apply the plan, returning the result; a template_name marks the source as a template."""
+    planned = project._plan_single_file(
+        ProjectFile(source, dest, mode, bool(copyright_text), bool(template_name), template_name), copyright_text
+    )
     return apply_plan([planned])[0]
 
 
@@ -279,7 +281,7 @@ def test_single_file_render_template(tmp_path):
     project.configuration = {"name": "World"}
     source = template_dir / "greeting.txt"
     dest = tmp_path / "greeting.txt"
-    status = _apply_single_file(project, source, dest, copyright_text="// (C)\n", template=True)
+    status = _apply_single_file(project, source, dest, copyright_text="// (C)\n", template_name="greeting.txt")
     assert status.status is FileStatus.RENDER
     assert dest.read_text(encoding="utf-8") == "// (C)\nHello World!"
 

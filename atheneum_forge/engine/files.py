@@ -36,13 +36,17 @@ TEMPLATE_SUFFIX = ".j2"
 
 @dataclass
 class ProjectFile:
-    """A source file or directory and the project path it generates; `template` marks a Jinja template."""
+    """A source file or directory and the project path it generates; `template` marks a Jinja template.
+
+    `template_name` is the layer's name followed by the source path relative to the layer directory.
+    """
 
     from_path: Path
     to_path: Path
     mode: str
     add_owner_copyright: bool
     template: bool = False
+    template_name: str = ""
 
 
 def is_template(source_path: Path) -> bool:
@@ -55,19 +59,23 @@ def output_name(source_path: Path) -> str:
     return source_path.stem if is_template(source_path) else source_path.name
 
 
-def collect_source_files(
-    source_directory: Path, target_directory: Path, file_directives: list[FileDirective]
-) -> list[ProjectFile]:
+def template_name(source_directory: Path, source_path: Path) -> str:
+    """Return the layer's name, which is its directory's name, followed by the source path relative to it."""
+    return f"{source_directory.name}/{source_path.relative_to(source_directory).as_posix()}"
+
+
+def collect_source_files(target_directory: Path, file_directives: list[FileDirective]) -> list[ProjectFile]:
     """Expand file directives into source and target file pairs.
 
     Args:
-        source_directory (Path): the layer directory that directive sources are relative to
         target_directory (Path): the project directory that directive targets are relative to
-        file_directives (list[FileDirective]): validated manifest file directives
+        file_directives (list[FileDirective]): validated manifest file directives, whose sources are relative to
+            their layer directories
     """
     project_files: list[ProjectFile] = []
 
     for f in file_directives:
+        source_directory = f.layer_dir
         mode = f.mode
         add_owner_copyright = f.add_owner_copyright
 
@@ -92,14 +100,30 @@ def collect_source_files(
             else:
                 # Single file output, same name
                 to_name = to_path / output_name(from_path)
-            project_files.append(ProjectFile(from_path, to_name, mode, add_owner_copyright, is_template(from_path)))
+            project_files.append(
+                ProjectFile(
+                    from_path,
+                    to_name,
+                    mode,
+                    add_owner_copyright,
+                    is_template(from_path),
+                    template_name(source_directory, from_path),
+                )
+            )
         else:
             glob = from_path_with_glob["glob"]
             for fpath in from_path.glob(glob):
                 if fpath.is_dir():
                     continue
                 project_files.append(
-                    ProjectFile(fpath, to_path / output_name(fpath), mode, add_owner_copyright, is_template(fpath))
+                    ProjectFile(
+                        fpath,
+                        to_path / output_name(fpath),
+                        mode,
+                        add_owner_copyright,
+                        is_template(fpath),
+                        template_name(source_directory, fpath),
+                    )
                 )
     return project_files
 

@@ -6,10 +6,11 @@ import re
 from pathlib import Path
 
 import tomli_w
-from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from jinja2 import ChoiceLoader, Environment, FileSystemLoader, PrefixLoader, StrictUndefined
 
 from .engine import config as forge_config
 from .engine import files, merge, registry, render, steps
+from .engine.compose import combine
 from .engine.errors import (
     ConfigurationExistsError,
     ConfigurationInvalidError,
@@ -35,32 +36,34 @@ BACKUP_DIR = Path(".forge") / "backup"
 
 
 class Project:
-    """A project and the layer that generates it: the project's location, its completed forge.toml configuration,
-    and the layer's manifest and templates. Make one with Project.create or Project.open.
+    """A project and the layers that generate it: the project's location, its completed forge.toml configuration,
+    and the combined manifest and the templates of its layers. Make one with Project.create or Project.open.
     """
 
-    def __init__(self, project_path: Path, layer: str):
-        """Set up the layer and template environment for the project at project_path, without its configuration.
+    def __init__(self, project_path: Path, layers: list[str]):
+        """Set up the layers and template environment for the project at project_path, without its configuration.
+
+        A template is named by its layer's name and its path in the layer, such as cpp/README.md.j2.
 
         Raises:
-            UnknownLayerError: the layer is not in the registry
+            UnknownLayerError: a layer is not in the registry
+            ManifestError: the manifests of the layers are not valid or do not combine
         """
-        self.layer = layer
-        self.source_data_dir = registry.layer_directory(layer)
-        self.manifest = registry.layer_manifest(layer)
+        self.layers = layers
+        resolved = registry.resolve_layers(layers)
+        self.manifest = combine([layer.manifest for layer in resolved])
         self.target_dir = Path(project_path).resolve()
         self.configuration: dict = {}
         self.do_not_update: set[Path] = set()
-
-        # Set up the template environment with all the possible template-containing folders
-        template_files = [
-            f
-            for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.files)
-            if f.template
-        ]
-        template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
-            loader=FileSystemLoader(template_directories, encoding="utf-8"),
+            loader=ChoiceLoader(
+                [
+                    FileSystemLoader(Path(__file__).parent, encoding="utf-8"),
+                    PrefixLoader(
+                        {layer.name: FileSystemLoader(layer.directory, encoding="utf-8") for layer in resolved}
+                    ),
+                ]
+            ),
             keep_trailing_newline=True,
             undefined=StrictUndefined,
         )
@@ -77,7 +80,7 @@ class Project:
             UnknownLayerError: the layer is not in the registry
             ConfigurationExistsError: the configuration exists and force is False
         """
-        project = cls(project_path, layer)
+        project = cls(project_path, [layer])
         if project.configuration_file.exists() and not force:
             raise ConfigurationExistsError(f"{project.configuration_file} already exists. Use --force to overwrite it.")
         project.target_dir.mkdir(parents=True, exist_ok=True)
@@ -107,7 +110,7 @@ class Project:
             raise ConfigurationInvalidError(f"{configuration_file} is not valid TOML.") from err
         if not isinstance(layer, str):
             raise ConfigurationInvalidError(f"{configuration_file} does not name its project_type.")
-        project = cls(project_path, layer)
+        project = cls(project_path, [layer])
         project._load_configuration()
         return project
 
@@ -147,12 +150,19 @@ class Project:
     def plan(self, record: Record | None = None) -> list[PlannedFile]:
         """Plan the action for each file of the wanted directives, without writing to the project.
 
+        A directive that sets override replaces the files of earlier directives at the same targets.
+
         Given the record of the last run, the plan also lists the recorded files that are no longer generated and
         that still exist.
         """
         recorded = record.files if record else {}
+        by_target: dict[Path, ProjectFile] = {}
+        for directive in self._wanted(self.manifest.files):
+            for f in files.collect_source_files(self.target_dir, [directive]):
+                if directive.override or f.to_path not in by_target:
+                    by_target[f.to_path] = f
         planned: list[PlannedFile] = []
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.files)):
+        for f in by_target.values():
             if f.to_path.resolve() in self.do_not_update:
                 planned.append(PlannedFile(FileStatus.SKIPPED_BY_CONFIG, f.to_path))
                 continue
@@ -185,7 +195,7 @@ class Project:
         if f.from_path.is_dir():
             return PlannedFile(FileStatus.UP_TO_DATE_DIR if to_path.exists() else FileStatus.MAKE_DIR, to_path)
         if f.template:
-            generated = copyright_text + self.environment.get_template(f.from_path.name).render(self.configuration)
+            generated = copyright_text + self.environment.get_template(f.template_name).render(self.configuration)
         else:
             generated = render.with_copyright(render.read_text(f.from_path), copyright_text)
         if not to_path.exists():
@@ -260,9 +270,9 @@ class Project:
                 f"project_name was {recorded_name!r} at the last run and is now "
                 f"{self.configuration.get('project_name')!r}; forge cannot rename a project. {remedy}"
             )
-        if record.layers and record.layers != [self.layer]:
+        if record.layers and record.layers != self.layers:
             raise ConfigurationInvalidError(
-                f"project_type was {', '.join(record.layers)!r} at the last run and is now {self.layer!r}; "
+                f"project_type was {', '.join(record.layers)!r} at the last run and is now {', '.join(self.layers)!r}; "
                 f"forge cannot change the type of a project. {remedy}"
             )
 
@@ -286,7 +296,7 @@ class Project:
             if p.status in {FileStatus.SKIPPED_ONETIME, FileStatus.OUTDATED_ONETIME} and name in old:
                 generated = old[name].generated
             recorded[name] = RecordedFile(generated, content_hash(render.read_text(p.path)))
-        write_record(self.target_dir, Record(forge_version(), [self.layer], self.settings(), recorded))
+        write_record(self.target_dir, Record(forge_version(), self.layers, self.settings(), recorded))
 
     def step_commands(self, options: set[str], initializing: bool = True) -> list:
         """Return the commands of the manifest's steps that options enable and that run now."""

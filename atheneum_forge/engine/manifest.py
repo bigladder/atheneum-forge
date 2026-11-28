@@ -19,11 +19,11 @@ MANIFEST_VERSION = 1
 TO_PATH_VARIABLE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enum"}
 PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
-DIRECTIVE_KEYS = {"from", "to", "oname", "mode", "add_owner_copyright", "if"}
+DIRECTIVE_KEYS = {"from", "to", "oname", "mode", "add_owner_copyright", "if", "override"}
 FILE_MODES = ("managed", "merge", "onetime")
 DEFAULT_FILE_MODE = "merge"
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
-TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps", "steps"}
+TOP_LEVEL_KEYS = {"manifest_version", "extends", "mix_in", "files", "template-parameters", "deps", "steps"}
 
 
 @dataclass(frozen=True)
@@ -35,6 +35,8 @@ class FileDirective:
     configured value. `condition` names a bool parameter that must be true
     for the file to be generated. `mode` sets who owns the generated file: forge overwrites a managed
     file on every run, merges new content into a merge file, and creates a onetime file only once.
+    `override` lets the directive replace the files that an earlier layer generates at the same targets.
+    `layer_dir` is the directory of the layer whose manifest holds the directive.
     """
 
     source: str
@@ -43,12 +45,16 @@ class FileDirective:
     mode: str = DEFAULT_FILE_MODE
     add_owner_copyright: bool = False
     condition: str | None = None
+    override: bool = False
+    layer_dir: Path = field(default=Path(), compare=False)
 
 
 @dataclass
 class Manifest:
     """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes.
-    `steps` names the built-in steps of engine.steps that run after files are generated, in order."""
+    `steps` names the built-in steps of engine.steps that run after files are generated, in order.
+    `extends` names the layers whose manifests come before this one. A `mix_in` layer adds to a project type and
+    is not a project type itself."""
 
     path: Path = Path()
     version: int = MANIFEST_VERSION
@@ -56,29 +62,42 @@ class Manifest:
     parameters: dict[str, dict] = field(default_factory=dict)
     deps: list[dict] = field(default_factory=list)
     steps: list[str] = field(default_factory=list)
+    extends: list[str] = field(default_factory=list)
+    mix_in: bool = False
 
 
-def load_manifest(manifest_path: Path) -> Manifest:
+def load_manifest(manifest_path: Path, inherited: dict[str, dict] | None = None) -> Manifest:
     """Read and validate the manifest at manifest_path; source paths are checked against its directory."""
-    return parse_manifest(forge_config.read_toml(manifest_path), manifest_path)
+    return parse_manifest(forge_config.read_toml(manifest_path), manifest_path, inherited)
 
 
-def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
-    """Validate manifest data read from manifest_path and build a Manifest from it."""
+def parse_manifest(data: dict, manifest_path: Path, inherited: dict[str, dict] | None = None) -> Manifest:
+    """Validate manifest data read from manifest_path and build a Manifest from it.
+
+    `inherited` holds the parameters of the layers the manifest extends; references to parameters may name them.
+    """
     _check_keys(data, TOP_LEVEL_KEYS, manifest_path, "manifest")
     version = data.get("manifest_version")
     if version != MANIFEST_VERSION:
         raise ManifestError(manifest_path, "manifest_version", f"must be {MANIFEST_VERSION}, found {version!r}")
+    extends = data.get("extends", [])
+    if not isinstance(extends, list) or not all(isinstance(name, str) for name in extends):
+        raise ManifestError(manifest_path, "extends", "must be a list of layer names")
+    mix_in = data.get("mix_in", False)
+    _check_type(mix_in, bool, manifest_path, "mix_in")
 
-    parameters = _parse_parameters(data.get("template-parameters", {}), manifest_path)
+    parameters = _parse_parameters(data.get("template-parameters", {}), manifest_path, inherited or {})
+    known = {**(inherited or {}), **parameters}
     source_dir = manifest_path.parent
     return Manifest(
         path=manifest_path,
         version=version,
-        files=_parse_directives(data.get("files", []), "files", parameters, source_dir, manifest_path),
+        files=_parse_directives(data.get("files", []), "files", known, source_dir, manifest_path),
         parameters=parameters,
         deps=_parse_deps(data.get("deps", []), manifest_path),
         steps=_parse_steps(data.get("steps", []), manifest_path),
+        extends=extends,
+        mix_in=mix_in,
     )
 
 
@@ -95,7 +114,7 @@ def _check_type(value: Any, expected: type, manifest_path: Path, key: str) -> No
         raise ManifestError(manifest_path, key, f"must be of type {expected.__name__}, found {value!r}")
 
 
-def _parse_parameters(tables: Any, manifest_path: Path) -> dict[str, dict]:
+def _parse_parameters(tables: Any, manifest_path: Path, inherited: dict[str, dict]) -> dict[str, dict]:
     _check_keys(tables, set(tables) if isinstance(tables, dict) else set(), manifest_path, "template-parameters")
     for name, table in tables.items():
         key = f"template-parameters.{name}"
@@ -113,7 +132,7 @@ def _parse_parameters(tables: Any, manifest_path: Path) -> dict[str, dict]:
         elif "options" in table:
             raise ManifestError(manifest_path, f"{key}.options", "is allowed only for enum parameters")
         if "default" in table:
-            _check_default(name, table, tables, manifest_path)
+            _check_default(name, table, {**inherited, **tables}, manifest_path)
     return tables
 
 
@@ -161,7 +180,7 @@ def _check_derivation(  # noqa: PLR0913, PLR0917
         )
 
 
-def _parse_directives(
+def _parse_directives(  # noqa: PLR0912
     entries: Any, list_name: str, parameters: dict[str, dict], source_dir: Path, manifest_path: Path
 ) -> list[FileDirective]:
     if not isinstance(entries, list):
@@ -180,8 +199,9 @@ def _parse_directives(
             _check_type(entry["oname"], str, manifest_path, f"{key}.oname")
         if entry.get("mode", DEFAULT_FILE_MODE) not in FILE_MODES:
             raise ManifestError(manifest_path, f"{key}.mode", f"must be one of {list(FILE_MODES)}")
-        if "add_owner_copyright" in entry:
-            _check_type(entry["add_owner_copyright"], bool, manifest_path, f"{key}.add_owner_copyright")
+        for flag in ("add_owner_copyright", "override"):
+            if flag in entry:
+                _check_type(entry[flag], bool, manifest_path, f"{key}.{flag}")
         if "*" in entry["to"]:
             raise ManifestError(manifest_path, f"{key}.to", "must be a directory, not a glob")
         for name in TO_PATH_VARIABLE.findall(entry["to"]):
@@ -199,6 +219,8 @@ def _parse_directives(
                 mode=entry.get("mode", DEFAULT_FILE_MODE),
                 add_owner_copyright=entry.get("add_owner_copyright", False),
                 condition=condition,
+                override=entry.get("override", False),
+                layer_dir=source_dir,
             )
         )
     return directives

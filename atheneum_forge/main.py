@@ -143,7 +143,7 @@ class ForgeUI(App):
         checkbox = self.query_one("#init_submodules", Checkbox)
         checkbox.disabled = (
             self.project_type not in ForgeUI.PROJECT_TYPES
-            or "vendor-submodules" not in registry.layer_manifest(self.project_type).steps
+            or "vendor-submodules" not in registry.compose([self.project_type]).steps
         )
 
     @on(Checkbox.Changed)
