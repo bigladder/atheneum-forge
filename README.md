@@ -86,6 +86,8 @@ After each run that writes files, forge keeps a record of the run in _.forge/rec
 
 The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
 
+This repository is itself a project of the Python layer. Its _forge.toml_ sets `version_from_git_tags = true`, so the version comes from git tags, and skips the files the repository maintains by hand, whose comments and formatting a merge would drop. To update the repository from its own layer, run _uv run forge-cli update ._ from the top directory.
+
 
 TODO: Format of manifest, to/from options, extra keywords
 

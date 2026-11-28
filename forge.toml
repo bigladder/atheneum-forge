@@ -1,0 +1,12 @@
+# Settings for updating this repository from the Python layer of atheneum-forge itself, with forge-cli update .
+project_name = "atheneum-forge"
+project_type = "python"
+project_short_description = "Project boilerplate and build system scaffolding generation and maintenance."
+version_from_git_tags = true
+# Files this repository maintains by hand; merging would drop their comments and formatting.
+skip = [
+    "pyproject.toml",
+    "test",
+    ".github/workflows/build-and-test.yaml",
+    ".github/workflows/check-formatting.yaml",
+]

@@ -1,7 +1,11 @@
 [project]
 name = "{{ project_name }}"
-version = "0.1.0"
-description = "Add your description here"
+{% if version_from_git_tags -%}
+dynamic = ["version"]
+{% else -%}
+version = "{{ version_major }}.{{ version_minor }}.{{ version_patch }}"
+{% endif -%}
+description = {{ project_short_description | tojson }}
 requires-python = ">=3.10"
 readme = "README.md"
 dependencies = []
@@ -46,9 +50,16 @@ module = "{{ project_name }}.*"
 disable_error_code = ["annotation-unchecked","import"]
 
 [build-system]
+{% if version_from_git_tags -%}
+requires = ["hatchling", "hatch-vcs"]
+{% else -%}
 requires = ["hatchling"]
+{% endif -%}
 build-backend = "hatchling.build"
-
+{% if version_from_git_tags %}
+[tool.hatch.version]
+source = "vcs"
+{% endif %}
 [tool.hatch.build.targets.wheel]
 packages = ["{{ package_name }}"] # see also: 'only-include' https://hatch.pypa.io/1.13/config/build/#explicit-selection
 

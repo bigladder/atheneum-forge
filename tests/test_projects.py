@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from atheneum_forge.engine import config
 from atheneum_forge.engine.errors import ConfigurationInvalidError
 from atheneum_forge.engine.record import RecordedFile, content_hash, read_record
 from atheneum_forge.engine.results import FileResult, FileStatus
@@ -290,27 +289,24 @@ def test_rerun_refuses_changed_identity(tmp_path, old, new, message):
 # --- updating the atheneum-forge repository itself ---------------------------
 
 
-def _copy_repository_files(destination: Path) -> None:
-    """Copy the repository files that the Python layer generates or merges into."""
-    for name in ["pyproject.toml", "README.md", "LICENSE.txt", ".gitignore", ".pre-commit-config.yaml"]:
-        if (REPO_ROOT / name).exists():
-            shutil.copy2(REPO_ROOT / name, destination / name)
-    workflows = destination / ".github" / "workflows"
-    workflows.mkdir(parents=True)
-    for workflow in (REPO_ROOT / ".github" / "workflows").glob("*.yaml"):
-        shutil.copy2(workflow, workflows / workflow.name)
+def _copy_repository_files(destination: Path) -> list[Path]:
+    """Copy the repository files that the Python layer generates, merges into, or reads, and return them."""
+    names = ["forge.toml", "pyproject.toml", "README.md", "LICENSE.txt", ".gitignore", ".pre-commit-config.yaml"]
+    copied = [name for name in names + [".python-version"] if (REPO_ROOT / name).exists()]
+    copied += [p.relative_to(REPO_ROOT).as_posix() for p in (REPO_ROOT / ".github" / "workflows").glob("*.yaml")]
+    for name in copied:
+        (destination / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(REPO_ROOT / name, destination / name)
     (destination / "atheneum_forge").mkdir()
+    return [Path(name) for name in copied]
 
 
-@pytest.mark.xfail(strict=True, reason="pyproject.toml merge adds a static version and replaces the description")
-def test_self_update_preserves_repository_pyproject(tmp_path):
-    original = config.read_toml(REPO_ROOT / "pyproject.toml")["project"]
-    _copy_repository_files(tmp_path)
+def test_self_update_leaves_repository_files_unchanged(tmp_path):
+    copied = _copy_repository_files(tmp_path)
+    before = {name: (tmp_path / name).read_bytes() for name in copied}
 
-    Project.create(tmp_path, "python", "atheneum-forge").generate()
+    results = Project.open(tmp_path).generate()
 
-    updated_text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
-    updated = config.read_toml(tmp_path / "pyproject.toml")["project"]
-    assert not ("version" in updated and "version" in updated.get("dynamic", []))
-    assert updated["description"] == original["description"]
-    assert "# enable RUF027 and others" in updated_text
+    assert {name: (tmp_path / name).read_bytes() for name in copied} == before
+    assert not [r for r in results if r.status in {FileStatus.UPDATE, FileStatus.REPLACE}]
+    assert not (tmp_path / "test").exists()

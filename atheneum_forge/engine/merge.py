@@ -25,10 +25,16 @@ MergeFunction = Callable[[Path, Path], StringIO]
 def dict_merge(source_file: Path, destination_file: Path) -> StringIO:
     """
     Add keys and subdictionaries from source to destination if destination doesn't contain those
-    keys. Otherwise, leave values alone.
+    keys. Otherwise, leave values alone. Keys that the destination's [project].dynamic list names are
+    not added to its [project] table.
     """
     source_dict, extension = _load_dict(source_file)
     destination_dict, _ = _load_dict(destination_file)
+    destination_project = destination_dict.get("project")
+    source_project = source_dict.get("project")
+    if isinstance(destination_project, dict) and isinstance(source_project, dict):
+        for key in destination_project.get("dynamic", []):
+            source_project.pop(key, None)
     _update_destination_dict(source_dict, destination_dict)
     return _dump_str(extension, destination_dict)
 
