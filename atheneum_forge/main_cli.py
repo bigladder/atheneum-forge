@@ -64,7 +64,7 @@ def generate_project_files(
 def initialize_configuration(  # noqa: PLR0913, PLR0917
     project_path: Annotated[Path, typer.Argument(help="Directory location of the new project.")],
     project_name: Annotated[str, typer.Argument(help="Name of the project.")],
-    type: Annotated[str, typer.Option(help=f"Project type: one of {', '.join(registry.layer_names())}.")] = "",
+    type: Annotated[str, typer.Option(help=f"Project type: one of {', '.join(registry.project_types())}.")] = "",
     generate: Annotated[
         bool, typer.Option(help="Automatically generate project files alongside configuration.")
     ] = True,

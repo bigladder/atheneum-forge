@@ -62,7 +62,7 @@ class ForgeUI(App):
 
     CSS_PATH = "main.tcss"
 
-    PROJECT_TYPES = registry.layer_names()
+    PROJECT_TYPES = registry.project_types()
 
     def __init__(self):
         super().__init__()

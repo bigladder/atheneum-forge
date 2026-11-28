@@ -1,5 +1,6 @@
 manifest_version = 1
-steps = ["git-init", "pre-commit-uv"]
+extends = ["base"]
+steps = ["pre-commit-uv"]
 files = [
   {from="", to="{{ package_name }}"},
   {from="", to="test", mode="onetime"},
@@ -9,19 +10,9 @@ files = [
   {from=".python-version", to="."},
   {from=".pre-commit-config.yaml", to="."},
   {from="pyproject.toml.j2", to="."},
-  {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},
   {from="README.md.j2", to=".", mode="onetime"},
 ]
 [template-parameters]
-project_type = {type="str", default="python", required=true}
 package_name = {type="str", default="snake_case(project_name)", private=true}
-project_short_description = {type="str", default=""}
-start_year = {type="int:year", default="current_year()"}
 use_app = {type="bool", default=false}
-version_major = {type="int:>=0", default=0}
-version_minor = {type="int:>=0", default=1}
-version_patch = {type="int:>=0", default=0}
 version_from_git_tags = {type="bool", default=false}
-name_of_copyright_holder = {type="str", default = "Big Ladder Software"}
-contact_email = {type="str", default = "info@bigladdersoftware.com"}
-SPDX_license_name = {type="str", default = "BSD-3-Clause"}

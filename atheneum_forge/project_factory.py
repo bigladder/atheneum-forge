@@ -85,7 +85,9 @@ class Project:
             raise ConfigurationExistsError(f"{project.configuration_file} already exists. Use --force to overwrite it.")
         project.target_dir.mkdir(parents=True, exist_ok=True)
         config_str = forge_config.create_config_toml(
-            {"template-parameters": project.manifest.parameters, "deps": project.manifest.deps}, project_name
+            {"template-parameters": project.manifest.parameters, "deps": project.manifest.deps},
+            project_name,
+            project_type=layer,
         )
         with open(project.configuration_file, "w", encoding="utf-8") as fid:
             fid.write(config_str)

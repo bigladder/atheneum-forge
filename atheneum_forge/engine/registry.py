@@ -52,7 +52,7 @@ def layer_directory(name: str, search_paths: tuple[Path, ...] | None = None) -> 
     """Return the directory of the named layer."""
     layers = layer_directories(search_paths)
     if name not in layers:
-        raise UnknownLayerError(name, sorted(layers))
+        raise UnknownLayerError(name, project_types(search_paths))
     return layers[name]
 
 

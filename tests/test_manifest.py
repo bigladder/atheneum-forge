@@ -5,9 +5,8 @@ from typing import Any
 
 import pytest
 
-from atheneum_forge.engine.manifest import FileDirective, ManifestError, load_manifest, parse_manifest
-
-LANGUAGES_DIR = Path(__file__).resolve().parents[1] / "atheneum_forge" / "languages"
+from atheneum_forge.engine import registry
+from atheneum_forge.engine.manifest import FileDirective, ManifestError, parse_manifest
 
 
 def _manifest(tmp_path: Path, **tables: Any) -> dict:
@@ -27,9 +26,9 @@ def _error(tmp_path: Path, data: dict) -> str:
     return str(err.value)
 
 
-@pytest.mark.parametrize("layer", ["cpp", "python"])
+@pytest.mark.parametrize("layer", ["base", "cpp", "python"])
 def test_shipped_manifests_are_valid(layer):
-    manifest = load_manifest(LANGUAGES_DIR / layer / "manifest.toml")
+    manifest = registry.layer_manifest(layer)
     assert manifest.files
 
 

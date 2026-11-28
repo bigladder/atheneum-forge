@@ -1,8 +1,8 @@
 manifest_version = 1
-steps = ["git-init", "vendor-submodules"]
+extends = ["base"]
+steps = ["vendor-submodules"]
 files = [
   {from="main_CMakeLists.txt.j2", to=".", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
-  {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},
   {from="README.md.j2", to=".", mode="onetime", add_owner_copyright=true},
   {from="src/src_CMakeLists.txt.j2", to="src/.", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
   {from="vendor/vendor_CMakeLists.txt.j2", to="vendor/.", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
@@ -42,12 +42,6 @@ files_test = {type="str:glob", default="test/[a-zA-Z]*.cpp", private=true}
 headers_config = {type="str:glob", default="include/**/[a-zA-Z]*.*.in", private=true}
 headers_private = {type="str:glob", default="src/[a-zA-Z]*.h", private=true}
 headers_public = {type="str:glob", default="include/**/[a-zA-Z]*.h", private=true}
-project_type = {type="str", default="cpp", required=true}
-project_short_description = {type="str", default=""}
-start_year = {type="int:year", default="current_year()"}
-name_of_copyright_holder = {type="str", default = "Big Ladder Software"}
-contact_email = {type="str", default = "info@bigladdersoftware.com"}
-SPDX_license_name = {type="str", default = "BSD-3-Clause"}
 use_app = {type="bool", default=false}
 # if use_cmake_version is true, the version in the top-level CMakeLists.txt file
 # is the "single source of truth" and the boilerplate project assists in "bumping"
@@ -56,9 +50,6 @@ use_app = {type="bool", default=false}
 # version_major, version_minor, and version_patch won't do anything.
 use_cmake_version = {type="bool", default=false}
 use_taskfile = {type="bool", default=false}
-version_major = {type="int:>=0", default=0}
-version_minor = {type="int:>=0", default=1}
-version_patch = {type="int:>=0", default=0}
 [[deps]]
 name = "fmt"
 git_url = "https://github.com/fmtlib/fmt.git"

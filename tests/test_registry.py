@@ -12,8 +12,9 @@ def _layer(root, name):
 
 
 def test_shipped_layers_are_found():
-    assert registry.layer_names() == ["cpp", "python"]
-    assert registry.layer_manifest("python").steps == ["git-init", "pre-commit-uv"]
+    assert registry.layer_names() == ["base", "cpp", "python"]
+    assert registry.project_types() == ["cpp", "python"]
+    assert registry.compose(["python"]).steps == ["git-init", "pre-commit-uv"]
 
 
 def test_folders_without_a_manifest_are_not_layers(tmp_path):

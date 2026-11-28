@@ -58,7 +58,7 @@ to use the public interface.
 
 ## For developers
 
-For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a layer named after the folder. A layer that is not a mix-in is a project type; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. Each language pack consists of three conceptual pieces:
+For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a layer named after the folder. A layer that is not a mix-in is a project type; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. The C++ and Python layers both extend the _base_ mix-in, which holds the license file and the parameters every project shares: the description, start year, copyright holder, contact email, license name, and version. Each language pack consists of three conceptual pieces:
 
 **Project directory tree**
 
