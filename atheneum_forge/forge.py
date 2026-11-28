@@ -10,6 +10,7 @@ from jinja2 import Environment, FileSystemLoader
 
 from atheneum_forge import project_factory
 from atheneum_forge.engine import render, steps
+from atheneum_forge.engine.errors import ForgeError
 
 logger = logging.getLogger("forge")
 
@@ -44,15 +45,12 @@ class AtheneumForge:
             # We'd like 'type' to be specified as an optional argument, but a "valid" default could have
             # unintended consequences.
             logger.error("Please specify a valid type (use [red]--help[/red] for options).")
-            raise RuntimeError("No project type specified.")
+            raise ForgeError("No project type specified.")
 
         # Step 1: construct the generator (creates/validates the config file).
         try:
             self.generator = project_factory.GeneratedProject(project_path, type, project_name, force)
-        except FileNotFoundError as err:  # missing sources, or no name and no existing config
-            logger.error(f"Could not locate project sources or configuration: {err}")
-            raise
-        except RuntimeError as err:  # unknown type, config exists without force, or config processing failed
+        except ForgeError as err:  # unknown type, config exists without force, or config processing failed
             logger.error(err)
             raise
 
@@ -69,7 +67,7 @@ class AtheneumForge:
         # Step 2: generate project files (and optionally init git/submodules).
         try:
             self.generate_project_files(project_path, git_init=git_init, submodule_init=submodule_init)
-        except (FileNotFoundError, RuntimeError) as err:  # _check_directories / collect_source_files / manifest
+        except ForgeError as err:  # missing project, invalid configuration, or undecodable file
             logger.error(f"Project files could not be generated: {err}")
             raise
         except CalledProcessError as err:  # bubbled up from _git_init / _submodule_init

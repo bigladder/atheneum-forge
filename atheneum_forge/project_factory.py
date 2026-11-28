@@ -13,6 +13,12 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .engine import config as forge_config
 from .engine import files, merge, registry, render, steps
+from .engine.errors import (
+    ConfigurationExistsError,
+    ConfigurationInvalidError,
+    ForgeError,
+    ProjectNotFoundError,
+)
 from .engine.file_types import file_type_for
 from .engine.manifest import FileDirective
 
@@ -28,8 +34,9 @@ class GeneratedProject:
 
     Raises:
         UnknownLayerError: the layer is not in the registry
-        FileNotFoundError: no project name is given and the project has no configuration
-        RuntimeError: the configuration exists and force is False, or the configuration is invalid
+        ProjectNotFoundError: no project name is given and the project has no configuration
+        ConfigurationExistsError: a project name is given, the configuration exists, and force is False
+        ConfigurationInvalidError: the configuration does not match the layer's parameters
     """
 
     def __init__(self, project_path: Path, layer: str, project_name: str = "", force: bool = False):
@@ -61,7 +68,7 @@ class GeneratedProject:
 
         if not project_name:  # Assume configuration toml exists, find name there
             if not configuration_file.exists():
-                raise FileNotFoundError(
+                raise ProjectNotFoundError(
                     f"No project name given and no existing configuration exists at path {project_path}"
                 )
             else:
@@ -80,40 +87,37 @@ class GeneratedProject:
                 fid.write(config_str)
             self._load_configuration(configuration_file)
         else:
-            logger.info(f'{configuration_file}" already exists. Use [red]--force[/red] to overwrite.')
-            raise RuntimeError(f'{configuration_file}" already exists. Use --force to overwrite.')
+            raise ConfigurationExistsError(f"{configuration_file} already exists. Use --force to overwrite it.")
 
     @classmethod
     def open(cls, project_path: Path) -> "GeneratedProject":
         """Open an existing project with the layer named by project_type in its configuration."""
         configuration_file = Path(project_path) / FORGE_CONFIG
-        layer = forge_config.read_toml(configuration_file).get("project_type")
+        if not configuration_file.is_file():
+            raise ProjectNotFoundError(f"No forge configuration exists at {configuration_file}.")
+        try:
+            layer = forge_config.read_toml(configuration_file).get("project_type")
+        except RuntimeError as err:
+            raise ConfigurationInvalidError(f"{configuration_file} is not valid TOML.") from err
         if not isinstance(layer, str):
-            raise RuntimeError(f"{configuration_file} does not name its project_type.")
+            raise ConfigurationInvalidError(f"{configuration_file} does not name its project_type.")
         return cls(project_path, layer)
 
     def _check_directories(self, project_path: Path) -> None:
-        """Ensure that the target (project) directory and config file exist, then collect configuration information.
-
-        Args:
-            config_path (Path): _description_
+        """Ensure that the target (project) directory and config file exist.
 
         Raises:
-            FileNotFoundError: _description_
-            RuntimeError: _description_
-
-        Returns:
-            _type_: _description_
+            ProjectNotFoundError: the directory or the config file does not exist
         """
         configuration_file = project_path / FORGE_CONFIG
         self.target_dir = configuration_file.parent
 
         if not self.target_dir.exists():
-            raise FileNotFoundError("Project directory does not exist.")
+            raise ProjectNotFoundError(f"Project directory {self.target_dir} does not exist.")
         if not configuration_file.exists():
-            raise FileNotFoundError(f'Config file "{configuration_file}" doesn\'t exist.')
+            raise ProjectNotFoundError(f"Config file {configuration_file} does not exist.")
         if not configuration_file.is_file():
-            raise FileNotFoundError(f'Config "{configuration_file}" is not a file.')
+            raise ProjectNotFoundError(f"Config {configuration_file} is not a file.")
 
     def _load_configuration(self, configuration_file: Path) -> None:
         """Read the configuration file and complete it with manifest defaults and parameters derived from the tree."""
@@ -124,7 +128,7 @@ class GeneratedProject:
                 files.list_files_in(self.target_dir),
             )
         except (TypeError, RuntimeError, FileNotFoundError) as err:
-            raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
+            raise ConfigurationInvalidError(f"Error while processing {configuration_file}: {err}") from err
 
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
         """Return the directives whose condition parameter, if any, is true in the configuration,
@@ -245,7 +249,7 @@ class GeneratedProject:
                                 merge.write_precursors_and_updated_file(strategy, from_path, to_path, out)
                                 prefix = f"{'UPDATE':<{width}}: "
                     except UnicodeDecodeError as u:
-                        raise RuntimeError(f"{u} while updating file {to_path}. ")
+                        raise ForgeError(f"{u} while updating file {to_path}.") from u
                 else:  # File didn't exist, create (render)
                     with open(to_path, "w", encoding="utf-8") as fid:
                         fid.write(out)

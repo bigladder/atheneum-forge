@@ -7,6 +7,7 @@ from pathlib import Path, PurePath
 
 from jinja2 import Environment
 
+from .errors import ForgeError
 from .file_types import file_type_for
 
 
@@ -37,7 +38,7 @@ def read_text(path: Path) -> str:
         with open(path, "r", encoding="utf-8") as text_file:
             return text_file.read()
     except UnicodeDecodeError as u:
-        raise RuntimeError(f"{u} in file {path}")
+        raise ForgeError(f"{u} in file {path}") from u
 
 
 def prepend_copyright_to_copy(from_path, copyright_text):

@@ -9,9 +9,11 @@ and set only the attributes each method actually touches.
 import os
 from subprocess import CalledProcessError
 
+import pytest
 from jinja2 import Environment, FileSystemLoader
 
 from atheneum_forge.engine import steps
+from atheneum_forge.engine.errors import ConfigurationInvalidError, ProjectNotFoundError, UnknownLayerError
 from atheneum_forge.engine.manifest import Manifest
 from atheneum_forge.project_factory import GeneratedProject
 
@@ -272,3 +274,27 @@ def test_process_single_file_managed_copy_up_to_date_writes_no_backup(tmp_path):
     status = project._process_single_file(source, dest, "// (C)\n", "text", None, mode="managed", dry_run=False)
     assert status.startswith("UP-TO-DATE(file)")
     assert not (tmp_path / ".forge").exists()
+
+
+# ---------------------------------------------------------------------------
+# GeneratedProject.open: errors for projects that cannot be opened
+# ---------------------------------------------------------------------------
+
+
+def test_open_without_configuration_raises_project_not_found(tmp_path):
+    with pytest.raises(ProjectNotFoundError):
+        GeneratedProject.open(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "text, error",
+    [
+        ("project_type = [", ConfigurationInvalidError),
+        ('project_name = "demo"\n', ConfigurationInvalidError),
+        ('project_type = "cobol"\n', UnknownLayerError),
+    ],
+)
+def test_open_with_unusable_configuration_raises(tmp_path, text, error):
+    (tmp_path / "forge.toml").write_text(text, encoding="utf-8")
+    with pytest.raises(error):
+        GeneratedProject.open(tmp_path)

@@ -10,6 +10,7 @@ from typing_extensions import Annotated
 
 from atheneum_forge import project_factory
 from atheneum_forge.engine import registry, steps
+from atheneum_forge.engine.errors import ForgeError
 
 console_log = logging.getLogger("forge")
 
@@ -33,7 +34,7 @@ def generate_project_files(  # type: ignore
     if not generator:
         try:
             generator = project_factory.GeneratedProject.open(project_path)
-        except (FileNotFoundError, RuntimeError) as err:  # no configuration, or no known project type in it
+        except ForgeError as err:  # no configuration, or no known project type in it
             console_log.error(f"Project could not be opened: {err}")
             raise typer.Exit(1) from err
 
@@ -84,10 +85,7 @@ def initialize_configuration(  # noqa: PLR0913, PLR0917
     # Step 1: construct the generator (creates/validates the config file).
     try:
         generator = project_factory.GeneratedProject(project_path, type, project_name, force)
-    except FileNotFoundError as err:  # missing source dir, or no name and no existing config
-        console_log.error(f"Could not locate project sources or configuration: {err}")
-        raise typer.Exit(code=1) from err
-    except RuntimeError as err:  # unknown type, config exists without --force, or config processing failed
+    except ForgeError as err:  # unknown type, config exists without --force, or config processing failed
         console_log.error(err)
         raise typer.Exit(code=1) from err
 
@@ -104,9 +102,6 @@ def initialize_configuration(  # noqa: PLR0913, PLR0917
     # Step 2: generate project files from the now-valid configuration.
     try:
         generate_project_files(project_path, git_init=git_init, submodule_init=submodule_init, generator=generator)
-    except FileNotFoundError as err:  # _check_directories / collect_source_files
+    except ForgeError as err:  # missing project, invalid configuration, or undecodable file
         console_log.error(f"Project files could not be generated: {err}")
-        raise typer.Exit(code=1) from err
-    except RuntimeError as err:
-        console_log.error(err)
         raise typer.Exit(code=1) from err

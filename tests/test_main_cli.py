@@ -10,6 +10,7 @@ these tests are hermetic and do not invoke git.
 from typer.testing import CliRunner
 
 from atheneum_forge import main_cli, project_factory
+from atheneum_forge.engine.errors import ProjectNotFoundError
 from atheneum_forge.main_cli import app
 
 runner = CliRunner()
@@ -60,9 +61,9 @@ def test_init_existing_config_with_force_succeeds(tmp_path):
     assert result.exit_code == 0
 
 
-def test_init_construction_filenotfound_exits_1(tmp_path, monkeypatch):
+def test_init_construction_error_exits_1(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
-        raise FileNotFoundError("missing source directory")
+        raise ProjectNotFoundError("missing project")
 
     monkeypatch.setattr(project_factory, "GeneratedProject", explode)
     result = runner.invoke(app, _init_args(tmp_path, "--no-generate"))
@@ -73,9 +74,9 @@ def test_init_construction_filenotfound_exits_1(tmp_path, monkeypatch):
 # --- init step 2: generation failure ----------------------------------------
 
 
-def test_init_generation_filenotfound_exits_1(tmp_path, monkeypatch):
+def test_init_generation_error_exits_1(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
-        raise FileNotFoundError("project directory does not exist")
+        raise ProjectNotFoundError("project directory does not exist")
 
     monkeypatch.setattr(main_cli, "generate_project_files", explode)
     result = runner.invoke(app, _init_args(tmp_path))  # generate is on by default

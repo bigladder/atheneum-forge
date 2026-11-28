@@ -14,6 +14,7 @@ import pytest
 
 from atheneum_forge import project_factory
 from atheneum_forge.engine import steps
+from atheneum_forge.engine.errors import ConfigurationExistsError, ForgeError, ProjectNotFoundError, UnknownLayerError
 from atheneum_forge.forge import AtheneumForge
 
 CPP = "cpp"
@@ -22,14 +23,14 @@ CPP = "cpp"
 # --- deliberate control flow ------------------------------------------------
 
 
-def test_invalid_type_raises_runtimeerror(tmp_path):
+def test_missing_type_raises_forge_error(tmp_path):
     forge = AtheneumForge()
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ForgeError):
         forge.initialize_configuration(tmp_path, "demo")  # type defaults to none
 
 
-def test_unknown_type_raises_runtimeerror(tmp_path):
-    with pytest.raises(RuntimeError, match="cobol"):
+def test_unknown_type_raises_unknown_layer_error(tmp_path):
+    with pytest.raises(UnknownLayerError, match="cobol"):
         AtheneumForge().initialize_configuration(tmp_path, "demo", type="cobol", generate=False)
 
 
@@ -45,7 +46,7 @@ def test_config_only_init_creates_config(tmp_path):
 
 def test_existing_config_without_force_raises(tmp_path):
     AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP, generate=False)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(ConfigurationExistsError):
         AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP, generate=False)
 
 
@@ -55,12 +56,12 @@ def test_existing_config_with_force_succeeds(tmp_path):
     assert (tmp_path / "forge.toml").exists()
 
 
-def test_construction_filenotfound_propagates(tmp_path, monkeypatch):
+def test_construction_error_propagates(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
-        raise FileNotFoundError("missing source directory")
+        raise ProjectNotFoundError("missing project")
 
     monkeypatch.setattr(project_factory, "GeneratedProject", explode)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ProjectNotFoundError):
         AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP, generate=False)
 
 
@@ -69,10 +70,10 @@ def test_construction_filenotfound_propagates(tmp_path, monkeypatch):
 
 def test_generation_error_propagates(tmp_path, monkeypatch):
     def explode(*args, **kwargs):
-        raise FileNotFoundError("project directory does not exist")
+        raise ProjectNotFoundError("project directory does not exist")
 
     monkeypatch.setattr(AtheneumForge, "generate_project_files", explode)
-    with pytest.raises(FileNotFoundError):
+    with pytest.raises(ProjectNotFoundError):
         AtheneumForge().initialize_configuration(tmp_path, "demo", type=CPP)  # generate is on by default
 
 
