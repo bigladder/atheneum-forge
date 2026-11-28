@@ -45,7 +45,4 @@ def _write(planned: PlannedFile, contents: str) -> None:
     if planned.backup is not None:
         planned.backup.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(planned.path, planned.backup)
-    if planned.status is FileStatus.UPDATE:
-        shutil.copyfile(planned.path, planned.path.with_name(planned.path.name + ".ours"))
-        planned.path.with_name(planned.path.name + ".theirs").write_text(planned.generated or "", encoding="utf-8")
     planned.path.write_text(contents, encoding="utf-8")

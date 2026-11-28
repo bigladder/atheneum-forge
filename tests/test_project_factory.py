@@ -243,7 +243,7 @@ def test_single_file_up_to_date(tmp_path):
     assert status.status is FileStatus.UP_TO_DATE
 
 
-def test_single_file_update_merges_and_writes_precursors(tmp_path):
+def test_single_file_update_merges_and_backs_up(tmp_path):
     project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("line-a\nline-b\nline-c\n", encoding="utf-8")
@@ -252,9 +252,10 @@ def test_single_file_update_merges_and_writes_precursors(tmp_path):
     status = _apply_single_file(project, source, dest)
     assert status.status is FileStatus.UPDATE
     assert "line-b" in dest.read_text(encoding="utf-8")  # source-only line merged in
-    # the merge leaves .ours/.theirs precursor files next to the destination
-    assert (tmp_path / "dest.txt.ours").exists()
-    assert (tmp_path / "dest.txt.theirs").exists()
+    backup = tmp_path / ".forge" / "backup" / "dest.txt"
+    assert backup.read_text(encoding="utf-8") == "line-a\nline-c\n"
+    assert str(status) == f"{'UPDATE':<20}: {dest} (previous content is in {backup})"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [".forge", "dest.txt", "src.txt"]
 
 
 def test_single_file_merge_that_adds_nothing_is_up_to_date(tmp_path):
@@ -266,7 +267,7 @@ def test_single_file_merge_that_adds_nothing_is_up_to_date(tmp_path):
     status = _apply_single_file(project, source, dest)
     assert status.status is FileStatus.UP_TO_DATE
     assert dest.read_text(encoding="utf-8") == "line-a\nlocal line\n"
-    assert not (tmp_path / "dest.txt.ours").exists()
+    assert not (tmp_path / ".forge").exists()
 
 
 def test_single_file_render_template(tmp_path):

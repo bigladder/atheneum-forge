@@ -78,7 +78,7 @@ The manifest is a complete description of every file that comprises a project sc
 * _steps_: the built-in steps to run after files are generated, in order. `git-init` creates a git repository with an initial commit, and `pre-commit-uv` installs the pre-commit hooks; both run only when a project is initialized with the git option. `vendor-submodules` runs on every run, including updates, when the submodule option is set: it adds each dependency in _deps_ that is not yet present as a git submodule under _vendor/_, and warns about folders in _vendor/_ that no dependency names.
 
 The `mode` of a file sets what happens when forge runs again on an existing project:
-* `merge` (the default): new content is merged into the existing file with the merge strategy for its file type, and the previous versions are left beside it as `.ours` and `.theirs` files.
+* `merge` (the default): new content is merged into the existing file with the merge strategy for its file type. If the merge changes the file, its previous content is first copied to _.forge/backup/_ in the project.
 * `managed`: forge owns the file and overwrites it. If the existing content differs, it is first copied to _.forge/backup/_ in the project.
 * `onetime`: the file is created once and then belongs to the project; forge never changes it again.
 

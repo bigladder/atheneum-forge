@@ -155,7 +155,7 @@ class Project:
 
         A one-time file that exists is left alone. A new file is created. An existing file whose content differs
         from the generated content is replaced, with a backup, if it is managed, and otherwise has the generated
-        content merged into it.
+        content merged into it. Before a file is replaced or merged into, its content is kept in the backup folder.
         """
         to_path = f.to_path
         if f.mode == "onetime" and to_path.exists():
@@ -173,15 +173,15 @@ class Project:
         existing = render.read_text(to_path)
         if existing == generated:
             return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
+        backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
         if f.mode == "managed":
-            backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
             return PlannedFile(
                 FileStatus.REPLACE, to_path, generated, generated, backup, f"previous content is in {backup}"
             )
         merged = merge.merged_contents(file_type_for(f.from_path).strategy, generated, to_path)
         if merged == existing:
             return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
-        return PlannedFile(FileStatus.UPDATE, to_path, generated, merged)
+        return PlannedFile(FileStatus.UPDATE, to_path, generated, merged, backup, f"previous content is in {backup}")
 
     def step_commands(self, options: set[str], initializing: bool = True) -> list:
         """Return the commands of the manifest's steps that options enable and that run now."""
