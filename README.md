@@ -38,6 +38,8 @@ Project generation consists of two steps, which may be combined. First, a config
 
 An existing project is kept current with two more commands. _forge-cli config set <path> <parameter>=<value> ..._ changes settings in _forge.toml_, and refuses a parameter the project type does not define or a value of the wrong type. _forge-cli update <path>_ regenerates the project files from _forge.toml_ and the current templates, and adds any dependency that is new to the configuration as a git submodule. The _generate_ and _update_ commands both accept _--dry-run_, which lists the action planned for each file without writing anything. A command that fails exits with code 1.
 
+_forge.toml_ names the project type with _project_type_. To add mix-in layers, replace that line with a list that names the project type first and the mix-ins after it, such as `layers = ["cpp", "<mix-in>"]`. Mix-ins may be added or removed later; the files of a removed mix-in are reported as no longer generated.
+
 >**Note**
 >
 >On some Windows PCs, the forge TUI may render with unexpected characters. For a cleaner experience, download and [install](https://support.microsoft.com/en-us/office/add-a-font-b7c5f17c-4426-4b53-967f-455339c564c1) a [Nerd Font](https://www.nerdfonts.com/font-downloads) (such as FiraCode).
@@ -84,7 +86,7 @@ The `mode` of a file sets what happens when forge runs again on an existing proj
 * `managed`: forge owns the file and overwrites it. If the file was edited since the last run, or the project has no record of the last run, its previous content is first copied to _.forge/backup/_ in the project and the edit is reported.
 * `onetime`: the file is created once and then belongs to the project; forge never changes it again. When the current settings would generate different content, forge reports the file as outdated.
 
-After each run that writes files, forge keeps a record of the run in _.forge/record.toml_: the forge version, the layer, the settings, and a hash (a short fingerprint of the content) of each generated file. The next run compares against the record to report changed settings, edited managed files, outdated one-time files, and files that the current settings no longer generate. Files that are no longer generated are left in place and reported on every run until they are deleted. forge refuses to run when _project_name_ or _project_type_ differs from the record, since it cannot rename a project or change its type; deleting the record makes forge treat the project as new. The record belongs in version control with the project; _.forge/backup/_ does not.
+After each run that writes files, forge keeps a record of the run in _.forge/record.toml_: the forge version, the layer, the settings, and a hash (a short fingerprint of the content) of each generated file. The next run compares against the record to report changed settings, edited managed files, outdated one-time files, and files that the current settings no longer generate. Files that are no longer generated are left in place and reported on every run until they are deleted. forge refuses to run when _project_name_ or the project type differs from the record, since it cannot rename a project or change its type; deleting the record makes forge treat the project as new. The record belongs in version control with the project; _.forge/backup/_ does not.
 
 The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
 

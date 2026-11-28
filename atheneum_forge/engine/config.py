@@ -20,7 +20,7 @@ except ImportError:
 
 log = logging.getLogger("forge")
 
-UNDEFAULTED_PARAMETERS = {"project_name", "project_type", "deps", "skip"}
+UNDEFAULTED_PARAMETERS = {"project_name", "project_type", "layers", "deps", "skip"}
 DERIVATION_PATTERN = re.compile(r"(?P<function>\w+)\((?P<argument>\w*)\)")
 
 

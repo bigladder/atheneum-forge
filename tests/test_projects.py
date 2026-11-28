@@ -19,7 +19,8 @@ from pathlib import Path
 
 import pytest
 
-from atheneum_forge.engine.errors import ConfigurationInvalidError
+from atheneum_forge.engine import registry
+from atheneum_forge.engine.errors import ConfigurationInvalidError, UnknownLayerError
 from atheneum_forge.engine.record import RecordedFile, content_hash, read_record
 from atheneum_forge.engine.results import FileResult, FileStatus
 from atheneum_forge.project_factory import Project
@@ -284,6 +285,59 @@ def test_rerun_refuses_changed_identity(tmp_path, old, new, message):
 
     (project_dir / ".forge" / "record.toml").unlink()
     Project.open(project_dir).generate()
+
+
+# --- mix-in layers --------------------------------------------------------------
+
+
+@pytest.fixture
+def docs_mix_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Add a mix-in layer named docs, which generates docs/index.md, to the layers the registry searches."""
+    layer_dir = tmp_path / "layers" / "docs"
+    layer_dir.mkdir(parents=True)
+    (layer_dir / "manifest.toml").write_text(
+        'manifest_version = 1\nmix_in = true\nfiles = [{from="index.md.j2", to="docs"}]\n', encoding="utf-8"
+    )
+    (layer_dir / "index.md.j2").write_text("# {{ project_name }}\n", encoding="utf-8")
+    monkeypatch.setattr(registry, "SEARCH_PATHS", (tmp_path / "layers", registry.LAYERS_DIR))
+
+
+def _replace_in_config(project_dir: Path, old: str, new: str) -> None:
+    config_file = project_dir / "forge.toml"
+    config_file.write_text(config_file.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
+
+
+def test_mix_in_can_be_added_and_removed(tmp_path, docs_mix_in):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    _replace_in_config(project_dir, 'project_type = "cpp"', 'layers = ["cpp", "docs"]')
+
+    project = Project.open(project_dir)
+    changed = project.changed_settings()
+    results = {r.path.relative_to(project.target_dir).as_posix(): r for r in project.generate()}
+
+    assert changed["layers"] == (None, ["cpp", "docs"])
+    assert results["docs/index.md"].status is FileStatus.RENDER
+    assert (project_dir / "docs" / "index.md").read_text(encoding="utf-8") == "# demo\n"
+    _replace_in_config(project_dir, 'layers = ["cpp", "docs"]', 'layers = ["cpp"]')
+    results = {r.path.name: r for r in _rerun_cpp(project_dir)}
+    assert results["index.md"].status is FileStatus.NOT_GENERATED
+
+
+@pytest.mark.parametrize(
+    "layers, error, message",
+    [
+        ('layers = ["cpp"]\nproject_type = "cpp"\n', ConfigurationInvalidError, "sets both"),
+        ("layers = []\n", ConfigurationInvalidError, "list its layers"),
+        ('layers = ["docs"]\n', UnknownLayerError, "'docs'"),
+        ('project_type = "base"\n', UnknownLayerError, "'base'"),
+        ('layers = ["cpp", "python"]\n', ConfigurationInvalidError, "'python' is a project type, not a mix-in"),
+    ],
+)
+def test_layers_name_one_project_type_followed_by_mix_ins(tmp_path, docs_mix_in, layers, error, message):
+    (tmp_path / "forge.toml").write_text('project_name = "demo"\n' + layers, encoding="utf-8")
+    with pytest.raises(error, match=message):
+        Project.open(tmp_path)
 
 
 # --- updating the atheneum-forge repository itself ---------------------------

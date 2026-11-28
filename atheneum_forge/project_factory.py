@@ -15,6 +15,7 @@ from .engine.errors import (
     ConfigurationExistsError,
     ConfigurationInvalidError,
     ProjectNotFoundError,
+    UnknownLayerError,
 )
 from .engine.file_types import file_type_for
 from .engine.files import ProjectFile
@@ -35,6 +36,25 @@ FORGE_CONFIG = "forge.toml"
 BACKUP_DIR = Path(".forge") / "backup"
 
 
+def configured_layers(data: dict, configuration_file: Path) -> list[str]:
+    """Return the layers that a configuration names: its layers list, or its project_type alone.
+
+    Raises:
+        ConfigurationInvalidError: the configuration sets both, or names its layers with something other than names
+    """
+    if "layers" in data and "project_type" in data:
+        raise ConfigurationInvalidError(
+            f"{configuration_file} sets both project_type and layers. Remove project_type; "
+            "the first of the layers is the project type."
+        )
+    layers = data.get("layers", [data.get("project_type")])
+    if not isinstance(layers, list) or not layers or not all(isinstance(name, str) for name in layers):
+        raise ConfigurationInvalidError(
+            f"{configuration_file} must name its project_type, or list its layers with the project type first."
+        )
+    return layers
+
+
 class Project:
     """A project and the layers that generate it: the project's location, its completed forge.toml configuration,
     and the combined manifest and the templates of its layers. Make one with Project.create or Project.open.
@@ -43,14 +63,24 @@ class Project:
     def __init__(self, project_path: Path, layers: list[str]):
         """Set up the layers and template environment for the project at project_path, without its configuration.
 
-        A template is named by its layer's name and its path in the layer, such as cpp/README.md.j2.
+        The first layer is the project type, and the others are mix-ins. A template is named by its layer's name
+        and its path in the layer, such as cpp/README.md.j2.
 
         Raises:
-            UnknownLayerError: a layer is not in the registry
+            UnknownLayerError: a layer is not in the registry, or the first layer is a mix-in
+            ConfigurationInvalidError: a layer after the first is not a mix-in
             ManifestError: the manifests of the layers are not valid or do not combine
         """
         self.layers = layers
         resolved = registry.resolve_layers(layers)
+        mix_in = {layer.name: layer.manifest.mix_in for layer in resolved}
+        if mix_in[layers[0]]:
+            raise UnknownLayerError(layers[0], registry.project_types())
+        types = [name for name in layers[1:] if not mix_in[name]]
+        if types:
+            raise ConfigurationInvalidError(
+                f"Layer {types[0]!r} is a project type, not a mix-in; list the project type first, followed by mix-ins."
+            )
         self.manifest = combine([layer.manifest for layer in resolved])
         self.target_dir = Path(project_path).resolve()
         self.configuration: dict = {}
@@ -96,23 +126,21 @@ class Project:
 
     @classmethod
     def open(cls, project_path: Path) -> "Project":
-        """Open an existing project with the layer named by project_type in its configuration.
+        """Open an existing project with the layers its configuration names.
 
         Raises:
             ProjectNotFoundError: the project has no configuration
-            ConfigurationInvalidError: the configuration does not match the layer's parameters
-            UnknownLayerError: project_type names no layer in the registry
+            ConfigurationInvalidError: the configuration does not name its layers or does not match their parameters
+            UnknownLayerError: a layer is not in the registry, or the first layer is a mix-in
         """
         configuration_file = Path(project_path) / FORGE_CONFIG
         if not configuration_file.is_file():
             raise ProjectNotFoundError(f"No forge configuration exists at {configuration_file}.")
         try:
-            layer = forge_config.read_toml(configuration_file).get("project_type")
+            data = forge_config.read_toml(configuration_file)
         except RuntimeError as err:
             raise ConfigurationInvalidError(f"{configuration_file} is not valid TOML.") from err
-        if not isinstance(layer, str):
-            raise ConfigurationInvalidError(f"{configuration_file} does not name its project_type.")
-        project = cls(project_path, [layer])
+        project = cls(project_path, configured_layers(data, configuration_file))
         project._load_configuration()
         return project
 
@@ -255,10 +283,10 @@ class Project:
         }
 
     def _check_identity(self, record: Record | None) -> None:
-        """Ensure that the project has the name and layer of the recorded run.
+        """Ensure that the project has the name and project type of the recorded run; mix-ins may change.
 
         Raises:
-            ConfigurationInvalidError: the project name or the layer differs from the record
+            ConfigurationInvalidError: the project name or the project type differs from the record
         """
         if record is None:
             return
@@ -272,9 +300,9 @@ class Project:
                 f"project_name was {recorded_name!r} at the last run and is now "
                 f"{self.configuration.get('project_name')!r}; forge cannot rename a project. {remedy}"
             )
-        if record.layers and record.layers != self.layers:
+        if record.layers and record.layers[0] != self.layers[0]:
             raise ConfigurationInvalidError(
-                f"project_type was {', '.join(record.layers)!r} at the last run and is now {', '.join(self.layers)!r}; "
+                f"The project type was {record.layers[0]!r} at the last run and is now {self.layers[0]!r}; "
                 f"forge cannot change the type of a project. {remedy}"
             )
 
@@ -374,7 +402,7 @@ class Project:
 
         Raises:
             ProjectNotFoundError: the project directory or its configuration does not exist
-            ConfigurationInvalidError: the project name or layer differs from the record of the last run
+            ConfigurationInvalidError: the project name or project type differs from the record of the last run
         """
         self._check_directories()
         record = read_record(self.target_dir)
