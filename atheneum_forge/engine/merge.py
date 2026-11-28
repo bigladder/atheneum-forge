@@ -4,7 +4,7 @@
 import filecmp
 import importlib
 import logging
-import shutil
+import tempfile
 from io import StringIO
 from pathlib import Path
 from typing import Callable
@@ -148,29 +148,9 @@ def update_single_file(strategy_name: str, source_file: Path, destination_file: 
     return output
 
 
-def write_precursors_and_updated_file(
-    strategy_name: str, from_path: Path, to_path: Path, from_contents: str = ""
-) -> None:
-    """_summary_
-
-    Args:
-        strategy_name (str): _description_
-        from_path (Path): _description_
-        to_path (Path): _description_
-        from_contents (str, optional): New contents as a rendered string. Defaults to "".
-    """
-    ours = to_path.with_name(to_path.name + ".ours")
-    theirs = to_path.with_name(to_path.name + ".theirs")
-
-    shutil.copyfile(to_path, ours)  # Make a copy of the destination before merging
-    # Save the source (rendered string or file) as a file before merging
-    if not from_contents:
-        shutil.copyfile(from_path, theirs)
-    else:
-        with open(theirs, "w", encoding="utf-8") as their_render:
-            their_render.write(from_contents)
-
-    buffer = update_single_file(strategy_name, theirs, ours)
-    with open(to_path, "w", encoding="utf-8") as updated_file:
-        buffer.seek(0)
-        shutil.copyfileobj(buffer, updated_file)
+def merged_contents(strategy_name: str, generated: str, destination_file: Path) -> str:
+    """Return the content of destination_file with generated content merged in by the named strategy."""
+    with tempfile.TemporaryDirectory() as directory:
+        source_file = Path(directory) / destination_file.name
+        source_file.write_text(generated, encoding="utf-8")
+        return update_single_file(strategy_name, source_file, destination_file).getvalue()

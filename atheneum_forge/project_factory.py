@@ -2,9 +2,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import dataclasses
-import filecmp
 import re
-import shutil
 from pathlib import Path
 
 import tomli_w
@@ -15,11 +13,12 @@ from .engine import files, merge, registry, render, steps
 from .engine.errors import (
     ConfigurationExistsError,
     ConfigurationInvalidError,
-    ForgeError,
     ProjectNotFoundError,
 )
 from .engine.file_types import file_type_for
+from .engine.files import ProjectFile
 from .engine.manifest import FileDirective
+from .engine.plan import PlannedFile, apply_plan
 from .engine.results import FileResult, FileStatus
 
 FORGE_CONFIG = "forge.toml"
@@ -136,120 +135,53 @@ class Project:
             if d.condition is None or self.configuration[d.condition]
         ]
 
-    def _generate_files(self, directives: list[FileDirective], dry_run: bool) -> list[FileResult]:
-        """Generate the files of the wanted directives, rendering templates and copying other files."""
-        result: list[FileResult] = []
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(directives)):
+    def plan(self) -> list[PlannedFile]:
+        """Plan the action for each file of the wanted directives, without writing to the project."""
+        planned: list[PlannedFile] = []
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(self.manifest.files)):
             if f.to_path.resolve() in self.do_not_update:
-                result.append(FileResult(FileStatus.SKIPPED_BY_CONFIG, f.to_path))
+                planned.append(PlannedFile(FileStatus.SKIPPED_BY_CONFIG, f.to_path))
                 continue
             copyright_text = (
                 render.render_copyright_string(self.environment, self.configuration, f.to_path)
                 if f.add_owner_copyright
                 else ""
             )
-            result.append(
-                self._process_single_file(
-                    f.from_path,
-                    f.to_path,
-                    copyright_text,
-                    file_type_for(f.from_path).strategy,
-                    self.configuration if f.template else None,
-                    f.mode,
-                    dry_run,
-                )
-            )
-        return result
+            planned.append(self._plan_single_file(f, copyright_text))
+        return planned
 
-    def _replace_managed_file(self, to_path: Path, contents: str) -> FileResult:
-        """Overwrite a managed file with contents, first backing up its differing content."""
-        if render.read_text(to_path) == contents:
-            return FileResult(FileStatus.UP_TO_DATE, to_path)
-        backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
-        backup.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(to_path, backup)
-        with open(to_path, "w", encoding="utf-8") as managed_file:
-            managed_file.write(contents)
-        return FileResult(FileStatus.REPLACE, to_path, f"previous content is in {backup}")
+    def _plan_single_file(self, f: ProjectFile, copyright_text: str = "") -> PlannedFile:  # noqa: PLR0911
+        """Decide whether to create, merge, replace, or leave one file, from its mode and its existing content.
 
-    def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
-        self,
-        from_path: Path,
-        to_path: Path,
-        copyright_text: str,
-        strategy: str,
-        config: dict | None,
-        mode: str,
-        dry_run: bool,
-    ) -> FileResult:
-        """Process a single file from from_path to to_path: copy, update, render, or skip.
-
-        Args:
-            from_path (Path): path to a file to reference from
-            to_path (Path): path to a file to generate/update
-            copyright_text (str):
-            stragety (str):
-            config (dict | None): dict of parameters or None. If a dict, treat from_path as template.
-            mode (str): managed files are overwritten, merge files are merged, onetime files are only created
-            dry_run (bool): if True, do a dry run. Don't actually update/generate.
-
-        Returns:
-            FileResult: the status of the file
+        A one-time file that exists is left alone. A new file is created. An existing file whose content differs
+        from the generated content is replaced, with a backup, if it is managed, and otherwise has the generated
+        content merged into it.
         """
-        if mode == "onetime" and to_path.exists():
-            return FileResult(FileStatus.SKIPPED_ONETIME, to_path)
-        if not dry_run:  # noqa: PLR1702 too-many-nested-blocks
-            if not from_path.exists():
-                status = FileStatus.SKIPPED_NO_SOURCE
-            elif from_path.is_dir():
-                if not to_path.exists():
-                    # Only create directory; don't populate it
-                    to_path.mkdir(parents=True)
-                    status = FileStatus.MAKE_DIR
-                else:
-                    status = FileStatus.UP_TO_DATE_DIR
-            elif config is None:
-                if not to_path.exists():
-                    if not to_path.parent.exists():
-                        to_path.parent.mkdir(parents=True)
-                    # This is always a wholesale COPY, not update/merge.
-                    shutil.copyfile(from_path, to_path)
-                    render.prepend_copyright_to_copy(to_path, copyright_text)
-                    status = FileStatus.COPY
-                elif mode == "managed":
-                    return self._replace_managed_file(
-                        to_path, render.with_copyright(render.read_text(from_path), copyright_text)
-                    )
-                elif not filecmp.cmp(from_path, to_path):  # OUT OF DATE
-                    merge.write_precursors_and_updated_file(strategy, from_path, to_path)
-                    status = FileStatus.UPDATE
-                else:
-                    status = FileStatus.UP_TO_DATE
-            else:  # If you give this function a config, it's because it contains template params
-                out = copyright_text + self.environment.get_template(from_path.name).render(config)
-                if not to_path.parent.exists():
-                    to_path.parent.mkdir(parents=True, exist_ok=True)
-                if to_path.exists() and mode == "managed":
-                    return self._replace_managed_file(to_path, out)
-                elif to_path.exists():
-                    try:  # noqa: PLW0717
-                        with open(to_path, "r", encoding="utf-8") as existing:  # TODO:  possible for 'existing'
-                            if existing.read() == out:
-                                status = FileStatus.UP_TO_DATE
-                            else:  # OUT OF DATE
-                                merge.write_precursors_and_updated_file(strategy, from_path, to_path, out)
-                                status = FileStatus.UPDATE
-                    except UnicodeDecodeError as u:
-                        raise ForgeError(f"{u} while updating file {to_path}.") from u
-                else:  # File didn't exist, create (render)
-                    with open(to_path, "w", encoding="utf-8") as fid:
-                        fid.write(out)
-                    status = FileStatus.RENDER
-        elif config is None:
-            status = FileStatus.DRY_RUN_COPY
+        to_path = f.to_path
+        if f.mode == "onetime" and to_path.exists():
+            return PlannedFile(FileStatus.SKIPPED_ONETIME, to_path)
+        if not f.from_path.exists():
+            return PlannedFile(FileStatus.SKIPPED_NO_SOURCE, to_path)
+        if f.from_path.is_dir():
+            return PlannedFile(FileStatus.UP_TO_DATE_DIR if to_path.exists() else FileStatus.MAKE_DIR, to_path)
+        if f.template:
+            generated = copyright_text + self.environment.get_template(f.from_path.name).render(self.configuration)
         else:
-            status = FileStatus.DRY_RUN_RENDER
-        return FileResult(status, to_path)
+            generated = render.with_copyright(render.read_text(f.from_path), copyright_text)
+        if not to_path.exists():
+            return PlannedFile(FileStatus.RENDER if f.template else FileStatus.COPY, to_path, generated, generated)
+        existing = render.read_text(to_path)
+        if existing == generated:
+            return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
+        if f.mode == "managed":
+            backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
+            return PlannedFile(
+                FileStatus.REPLACE, to_path, generated, generated, backup, f"previous content is in {backup}"
+            )
+        merged = merge.merged_contents(file_type_for(f.from_path).strategy, generated, to_path)
+        if merged == existing:
+            return PlannedFile(FileStatus.UP_TO_DATE, to_path, generated)
+        return PlannedFile(FileStatus.UPDATE, to_path, generated, merged)
 
     def step_commands(self, options: set[str], initializing: bool = True) -> list:
         """Return the commands of the manifest's steps that options enable and that run now."""
@@ -319,6 +251,9 @@ class Project:
             raise
 
     def generate(self, dry_run: bool = False) -> list[FileResult]:
-        """Generate or update the project's files and return the result for each file."""
+        """Plan the project's files and, unless dry_run is set, apply the plan; return the result for each file."""
         self._check_directories()
-        return self._generate_files(self.manifest.files, dry_run)
+        planned = self.plan()
+        if dry_run:
+            return [p.result() for p in planned]
+        return apply_plan(planned)
