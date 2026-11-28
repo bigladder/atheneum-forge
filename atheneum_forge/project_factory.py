@@ -256,42 +256,67 @@ class Project:
         return steps.step_commands(self.manifest.steps, self.target_dir, self.configuration, options, initializing)
 
     def _toml_value(self, parameter: str, value: str) -> str:
-        """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
+        """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type.
+
+        Raises:
+            ConfigurationInvalidError: the value is not an integer or a boolean where the parameter requires one
+        """
         data_type = str(self.manifest.parameters[parameter].get("type", "str"))
         typed_value: str | int | bool = value
         if data_type.startswith("int"):
-            typed_value = int(value)
+            try:
+                typed_value = int(value)
+            except ValueError as err:
+                raise ConfigurationInvalidError(f"{parameter} must be an integer, not {value!r}.") from err
         elif data_type == "bool":
-            typed_value = value.strip().lower() in {"true", "1", "yes", "on"}
+            if value.strip().lower() not in {"true", "false"}:
+                raise ConfigurationInvalidError(f"{parameter} must be true or false, not {value!r}.")
+            typed_value = value.strip().lower() == "true"
         return tomli_w.dumps({parameter: typed_value}).split("=", 1)[1].strip()
 
     def edit_config(self, edits: dict[str, str]) -> None:
         """Set parameters in the configuration file, then reload the configuration.
 
+        A parameter line, commented out or not, is replaced; a parameter without a line is added before the first
+        table. The file is restored if the edited configuration does not load.
+
         Raises:
-            ConfigurationInvalidError: an edit names a parameter that the layer does not let users set
+            ConfigurationInvalidError: an edit names a parameter that the layer does not let users set, or gives a
+                value that does not fit the parameter
             ProjectNotFoundError: the configuration file does not exist
         """
         settable = sorted(name for name, table in self.manifest.parameters.items() if not table.get("private"))
         unknown = sorted(set(edits) - set(settable))
         if unknown:
             raise ConfigurationInvalidError(f"Cannot set {unknown}; the settable parameters are {settable}.")
-        configuration_changes = dict(edits)
+        new_lines = {
+            parameter: f"{parameter} = {self._toml_value(parameter, value)}\n" for parameter, value in edits.items()
+        }
         forge_config_file = self.configuration_file
         if not forge_config_file.is_file():
             raise ProjectNotFoundError(f"No configuration file at {forge_config_file}.")
 
-        with open(forge_config_file, "r", encoding="utf-8") as config_file:
-            lines = config_file.readlines()
-        with open(forge_config_file, "w", encoding="utf-8") as edited:
-            for line in lines:
-                config_line = re.match(r"(# )?(?P<parameter>\S*) = ", line)
-                parameter = config_line.group("parameter") if config_line else ""
-                if parameter in configuration_changes:
-                    edited.write(f"{parameter} = {self._toml_value(parameter, configuration_changes[parameter])}\n")
-                else:
-                    edited.write(line)
-        self._load_configuration()
+        original = forge_config_file.read_text(encoding="utf-8")
+        lines = original.splitlines(keepends=True)
+        first_table = next((n for n, line in enumerate(lines) if line.lstrip().startswith("[")), len(lines))
+        edited: list[str] = []
+        for n, line in enumerate(lines):
+            if n == first_table:
+                edited.extend(new_lines.values())
+                new_lines.clear()
+            config_line = re.match(r"(# )?(?P<parameter>\S*) = ", line)
+            parameter = config_line.group("parameter") if config_line and n < first_table else ""
+            edited.append(new_lines.pop(parameter) if parameter in new_lines else line)
+        if edited and not edited[-1].endswith("\n"):
+            edited[-1] += "\n"
+        edited.extend(new_lines.values())
+        forge_config_file.write_text("".join(edited), encoding="utf-8")
+        try:
+            self._load_configuration()
+        except ConfigurationInvalidError:
+            forge_config_file.write_text(original, encoding="utf-8")
+            self._load_configuration()
+            raise
 
     def generate(self, dry_run: bool = False) -> list[FileResult]:
         """Generate or update the project's files and return the result for each file."""

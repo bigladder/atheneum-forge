@@ -7,6 +7,7 @@ and the tests that generate fake run_commands, so these tests do not invoke git.
 
 from subprocess import CalledProcessError
 
+import pytest
 from typer.testing import CliRunner, Result
 
 from atheneum_forge import forge
@@ -102,3 +103,45 @@ def test_generate_dry_run_writes_nothing(tmp_path):
     result = runner.invoke(app, ["generate", str(tmp_path), "--dry-run"])
     assert result.exit_code == 0
     assert not (tmp_path / "CMakeLists.txt").exists()
+
+
+# --- update -----------------------------------------------------------------
+
+
+def test_update_without_project_exits_1(tmp_path):
+    result = runner.invoke(app, ["update", str(tmp_path)])
+    assert _exited_cleanly_with_1(result)
+
+
+def test_update_runs_only_every_run_steps(tmp_path, monkeypatch):
+    assert runner.invoke(app, _init_args(tmp_path, "--no-generate")).exit_code == 0
+    commands: list[str] = []
+    monkeypatch.setattr(steps, "run_commands", lambda batch: commands.extend(c for b in batch for c in b["cmds"]))
+
+    result = runner.invoke(app, ["update", str(tmp_path)])
+
+    assert result.exit_code == 0
+    assert (tmp_path / "CMakeLists.txt").exists()
+    assert "git submodule add https://github.com/fmtlib/fmt.git vendor/fmt" in commands
+    assert not [c for c in commands if c.startswith("git init")]
+
+
+# --- config set -------------------------------------------------------------
+
+
+def test_config_set_writes_parameters(tmp_path):
+    assert runner.invoke(app, _init_args(tmp_path, "--no-generate")).exit_code == 0
+    result = runner.invoke(app, ["config", "set", str(tmp_path), "cpp_std=17", "use_app=true"])
+    assert result.exit_code == 0
+    text = (tmp_path / "forge.toml").read_text(encoding="utf-8")
+    assert 'cpp_std = "17"' in text
+    assert "use_app = true" in text
+
+
+@pytest.mark.parametrize("assignment", ["cpp_std", "=17", "not_a_parameter=1", "use_app=maybe"])
+def test_config_set_rejects_bad_assignment_and_keeps_file(tmp_path, assignment):
+    assert runner.invoke(app, _init_args(tmp_path, "--no-generate")).exit_code == 0
+    text = (tmp_path / "forge.toml").read_text(encoding="utf-8")
+    result = runner.invoke(app, ["config", "set", str(tmp_path), assignment])
+    assert _exited_cleanly_with_1(result)
+    assert (tmp_path / "forge.toml").read_text(encoding="utf-8") == text

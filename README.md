@@ -36,6 +36,8 @@ Installing the atheneum-forge package will provide two command-line tools: a TUI
 
 Project generation consists of two steps, which may be combined. First, a configuration file is generated (forge.toml), which contains default settings such as the project name and type. If more detailed defaults are desired, the _forge.toml_ file contains project-relevant settings that can be activated by removing the comment character. The project-generation step will automatically import these settings to populate project files (primarily support and build files).
 
+An existing project is kept current with two more commands. _forge-cli config set <path> <parameter>=<value> ..._ changes settings in _forge.toml_, and refuses a parameter the project type does not define or a value of the wrong type. _forge-cli update <path>_ regenerates the project files from _forge.toml_ and the current templates, and adds any dependency that is new to the configuration as a git submodule. The _generate_ and _update_ commands both accept _--dry-run_, which lists what each file would receive without writing anything. A command that fails exits with code 1.
+
 >**Note**
 >
 >On some Windows PCs, the forge TUI may render with unexpected characters. For a cleaner experience, download and [install](https://support.microsoft.com/en-us/office/add-a-font-b7c5f17c-4426-4b53-967f-455339c564c1) a [Nerd Font](https://www.nerdfonts.com/font-downloads) (such as FiraCode).

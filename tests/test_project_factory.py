@@ -149,6 +149,36 @@ def test_edit_config_without_file_raises_project_not_found(tmp_path):
     assert not (tmp_path / "forge.toml").exists()
 
 
+@pytest.mark.parametrize("edit", [{"start_year": "soon"}, {"use_app": "maybe"}])
+def test_edit_config_rejects_unconvertible_value_and_keeps_file(tmp_path, edit):
+    text = "# start_year = 2026\n# use_app = false\n"
+    project, config_file = _config_project(tmp_path, text, {"start_year": {"type": "int"}, "use_app": {"type": "bool"}})
+    with pytest.raises(ConfigurationInvalidError, match=next(iter(edit))):
+        project.edit_config(edit)
+    assert config_file.read_text(encoding="utf-8") == text
+
+
+def test_edit_config_adds_missing_parameter_before_first_table(tmp_path):
+    project, config_file = _config_project(
+        tmp_path,
+        'project_name = "Demo"\n[[deps]]\nname = "fmt"\n',
+        {"project_name": {"type": "str"}, "name": {"type": "str"}, "start_year": {"type": "int"}},
+    )
+    project.edit_config({"start_year": "2030", "name": "widget"})
+    assert config_file.read_text(encoding="utf-8") == (
+        'project_name = "Demo"\nstart_year = 2030\nname = "widget"\n[[deps]]\nname = "fmt"\n'
+    )
+
+
+def test_edit_config_restores_file_when_configuration_does_not_load(tmp_path):
+    project = Project.create(tmp_path, "cpp", "demo")
+    text = project.configuration_file.read_text(encoding="utf-8")
+    with pytest.raises(ConfigurationInvalidError, match="cpp_std"):
+        project.edit_config({"cpp_std": "11"})
+    assert project.configuration_file.read_text(encoding="utf-8") == text
+    assert project.configuration["cpp_std"] == "20"
+
+
 # ---------------------------------------------------------------------------
 # _process_single_file (high-priority gap #5)
 # ---------------------------------------------------------------------------

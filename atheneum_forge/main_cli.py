@@ -85,3 +85,49 @@ def initialize_configuration(  # noqa: PLR0913, PLR0917
     except ForgeError as err:
         _fail(err)
     _report(run)
+
+
+@app.command("update")
+def update_project_files(
+    project_path: Annotated[Path, typer.Argument(help="Directory location of the project.")],
+    submodule_init: Annotated[
+        bool, typer.Option(help="Add vendor submodules for dependencies new to the configuration, if applicable.")
+    ] = True,
+    dry_run: DryRun = False,
+) -> None:
+    """
+    Update an existing project from its configuration and the current templates, running only the steps that
+    run on every update.
+    """
+    options = forge.Options(git_init=False, submodule_init=submodule_init, dry_run=dry_run)
+    try:
+        run = forge.update(forge.open_project(project_path), options)
+    except ForgeError as err:
+        _fail(err)
+    _report(run)
+
+
+config_app = typer.Typer(help="Read or change a project's forge.toml.")
+app.add_typer(config_app, name="config")
+
+
+@config_app.command("set")
+def set_configuration(
+    project_path: Annotated[Path, typer.Argument(help="Directory location of the project.")],
+    assignments: Annotated[list[str], typer.Argument(help="One or more parameter=value pairs.")],
+) -> None:
+    """
+    Set parameters in the project's forge.toml. Run update afterward to apply them to the project files.
+    """
+    edits = {}
+    for assignment in assignments:
+        name, separator, value = assignment.partition("=")
+        if not separator or not name.strip():
+            _fail(ForgeError(f"'{assignment}' is not of the form parameter=value."))
+        edits[name.strip()] = value.strip()
+    try:
+        forge.edit_config(forge.open_project(project_path), edits)
+    except ForgeError as err:
+        _fail(err)
+    for name, value in edits.items():
+        console_log.info(f"- {name} = {value}")

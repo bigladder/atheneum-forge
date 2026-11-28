@@ -180,7 +180,7 @@ def merge_defaults_into_config(config: dict, manifest_defaults: dict, target_fil
                         raise TypeError(type_error)
                     options = manifest_defaults[p].get("options", [])
                     if v not in options:
-                        raise TypeError(f"Enum error; {v} not in {options}")
+                        raise TypeError(f"{p} must be one of {options}, not {v!r}")
     # For every attribute in the manifest, if it isn't called out in the user-supplied
     # config, populate its value with a correct default.
     for k, v in manifest_defaults.items():
