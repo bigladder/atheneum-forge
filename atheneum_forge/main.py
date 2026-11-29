@@ -28,7 +28,8 @@ from textual.widgets import (
     TabPane,
 )
 
-from .forge import AtheneumForge, project_factory
+from .engine import registry
+from .forge import AtheneumForge
 
 logger = logging.getLogger("forge")
 
@@ -59,7 +60,7 @@ class ForgeUI(App):
 
     CSS_PATH = "main.tcss"
 
-    PROJECT_TYPES = ["python", "cpp"]
+    PROJECT_TYPES = registry.layer_names()
 
     def __init__(self):
         super().__init__()
@@ -131,7 +132,10 @@ class ForgeUI(App):
     def choose_project_type(self):
         self.project_type = self.query_one("#project_type", Select).value  # type: ignore
         checkbox = self.query_one("#init_submodules", Checkbox)
-        checkbox.disabled = True if (self.project_type == "python") else False
+        checkbox.disabled = (
+            self.project_type not in ForgeUI.PROJECT_TYPES
+            or "vendor-submodules" not in registry.layer_manifest(self.project_type).steps
+        )
 
     @on(Checkbox.Changed)
     def get_git_options(self, event=Checkbox.Changed):
@@ -147,9 +151,7 @@ class ForgeUI(App):
         assert self.project_subdirectory
         project_path: Path = self.project_dir / self.project_subdirectory
         project_name = "" if not self.project_name else self.project_name
-        project_type = (
-            project_factory.ProjectType.cpp if self.project_type == "cpp" else project_factory.ProjectType.python
-        )
+        project_type = self.project_type
         match event.button.id:
             case "configure_only":  # TODO: modal screen to issue force command
                 self.forge.initialize_configuration(

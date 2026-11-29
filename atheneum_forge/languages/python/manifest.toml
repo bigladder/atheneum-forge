@@ -1,5 +1,7 @@
 manifest_version = 1
+steps = ["git-init", "pre-commit-uv"]
 files = [
+  {from="", to="{{ package_name }}"},
   {from="", to="test", mode="onetime"},
   {from=".gitignore", to=".", mode="onetime"},
   {from=".github/workflows/*", to=".github/workflows/."},
@@ -12,6 +14,7 @@ files = [
 ]
 [template-parameters]
 project_type = {type="str", default="python", required=true}
+package_name = {type="str", default="snake_case(project_name)", private=true}
 project_short_description = {type="str", default=""}
 start_year = {type="int:year", default="current_year()"}
 use_app = {type="bool", default=false}

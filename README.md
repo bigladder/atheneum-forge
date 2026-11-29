@@ -56,7 +56,7 @@ to use the public interface.
 
 ## For developers
 
-For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Each language pack consists of three conceptual pieces:
+For each language to be supported by a project template, the _languages_ directory contains a <language_name> entry. Currently C++ and Python are supported. Every folder of _languages_ that holds a _manifest.toml_ is a project type named after the folder; the command-line tool and the text interface list the project types they find there, so adding a language needs no code change. Each language pack consists of three conceptual pieces:
 
 **Project directory tree**
 
@@ -70,9 +70,10 @@ Files within the folder structure that must be customized (e.g. with the project
 
 The manifest is a complete description of every file that comprises a project scaffold. It is validated when it is loaded, and errors name the manifest file and the key. Its sections are:
 * _manifest_version_: the version of the manifest format, currently 1
-* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
-* _template-parameters_: a list of substitution parameters for the templates
+* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`, in which `{{ parameter }}` is replaced by that parameter's value). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
+* _template-parameters_: a list of substitution parameters for the templates. A default may be a value, another parameter's default (`parameter:<name>`), or a derivation: `current_year()`, or `snake_case(<parameter>)`, which lower-cases the parameter's value and joins its words with underscores.
 * _deps_: a set of dictionaries describing submodule dependencies
+* _steps_: the built-in steps to run after files are generated, in order. `git-init` creates a git repository with an initial commit, and `pre-commit-uv` installs the pre-commit hooks; both run only when a project is initialized with the git option. `vendor-submodules` runs on every run, including updates, when the submodule option is set: it adds each dependency in _deps_ that is not yet present as a git submodule under _vendor/_, and warns about folders in _vendor/_ that no dependency names.
 
 The `mode` of a file sets what happens when forge runs again on an existing project:
 * `merge` (the default): new content is merged into the existing file with the merge strategy for its file type, and the previous versions are left beside it as `.ours` and `.theirs` files.

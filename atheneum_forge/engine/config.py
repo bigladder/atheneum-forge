@@ -5,6 +5,8 @@
 
 import logging
 import re
+from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePath
 from typing import Any
@@ -19,9 +21,40 @@ except ImportError:
 log = logging.getLogger("forge")
 
 UNDEFAULTED_PARAMETERS = {"project_name", "deps", "skip"}
+DERIVATION_PATTERN = re.compile(r"(?P<function>\w+)\((?P<argument>\w*)\)")
 
 
-def derive_default_parameter(defaults: dict, key: str, all_files: set | None = None) -> Any:
+def snake_case(name: str) -> str:
+    """Lower-case name and join its words, separated by '-', '_', or '.', with single underscores."""
+    return re.sub(r"[-_.]+", "_", name).lower()
+
+
+@dataclass(frozen=True)
+class Derivation:
+    """A function that a parameter default may name, as `function()` or `function(parameter)`."""
+
+    function: Callable[..., Any]
+    takes_argument: bool
+    result_type: type
+
+
+DERIVATIONS = {
+    "current_year": Derivation(lambda: datetime.now().year, False, int),
+    "snake_case": Derivation(snake_case, True, str),
+}
+
+
+def parse_derivation(default: Any) -> tuple[str, str] | None:
+    """Return the function name and argument of a default that names a derivation, otherwise None."""
+    if not isinstance(default, str):
+        return None
+    match = DERIVATION_PATTERN.fullmatch(default)
+    if match is None or match["function"] not in DERIVATIONS:
+        return None
+    return match["function"], match["argument"]
+
+
+def derive_default_parameter(defaults: dict, key: str, all_files: set | None = None, values: dict | None = None) -> Any:
     """Derive default parameters, running any computations.
 
     Args:
@@ -29,6 +62,7 @@ def derive_default_parameter(defaults: dict, key: str, all_files: set | None = N
         key (str): the key to fetch
         all_files (set | None, optional): maps a relative dir path to files in that dir
         - e.g., {".": ["README.md"], "src": ["main.cpp"], "test": ["test.cpp"]}
+        values (dict | None, optional): configured values, which a derivation's argument takes before its default
     Raises:
         TypeError:
         RuntimeError:
@@ -39,12 +73,19 @@ def derive_default_parameter(defaults: dict, key: str, all_files: set | None = N
     if key not in defaults:
         return None
     d = defaults[key].get("default", None)
-    if isinstance(d, str):
-        if d.startswith("parameter:"):
-            d = defaults[re.sub("parameter:", "", d)]["default"]
-        if d.endswith("()"):
-            if d == "current_year()":
-                d = datetime.now().year
+    if isinstance(d, str) and d.startswith("parameter:"):
+        d = defaults[re.sub("parameter:", "", d)]["default"]
+    derivation = parse_derivation(d)
+    if derivation is not None:
+        function, argument = derivation
+        if argument:
+            if values is not None and argument in values:
+                argument_value = values[argument]
+            else:
+                argument_value = derive_default_parameter(defaults, argument, all_files, values)
+            d = DERIVATIONS[function].function(argument_value)
+        else:
+            d = DERIVATIONS[function].function()
     data_type = defaults[key].get("type", None)
     if data_type == "str:glob" and all_files is not None:
         matched = []
@@ -146,7 +187,7 @@ def merge_defaults_into_config(config: dict, manifest_defaults: dict, target_fil
         if k not in config:
             if "default" not in v:
                 raise TypeError(f"Missing required config parameter '{k}'")
-            result[k] = derive_default_parameter(manifest_defaults, k, target_files)
+            result[k] = derive_default_parameter(manifest_defaults, k, target_files, result)
     return result
 
 

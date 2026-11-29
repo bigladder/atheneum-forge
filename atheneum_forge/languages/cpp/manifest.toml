@@ -1,4 +1,5 @@
 manifest_version = 1
+steps = ["git-init", "vendor-submodules"]
 files = [
   {from="main_CMakeLists.txt.j2", to=".", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
   {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},

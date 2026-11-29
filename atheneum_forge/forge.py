@@ -26,23 +26,21 @@ class AtheneumForge:
         self,
         project_path: Path,
         project_name: str,
-        type: project_factory.ProjectType = project_factory.ProjectType.none,
+        type: str = "",
         generate: bool = True,
         git_init: bool = True,
         submodule_init: bool = True,
         force: bool = False,
     ) -> None:
         """
-        Generate a directory and empty config file for the given project type. (Existing
-        configuation files will not be overwritten without the --force flag.)
+        Generate a directory and empty config file for the given project type, which names a layer in the
+        registry. (Existing configuation files will not be overwritten without the --force flag.)
         """
-        ProjType = project_factory.ProjectType
-
         if not project_name:
             project_name = Path(project_path).resolve().name  # normalized or raw?
 
         # Deliberate control flow: invalid type is a usage error, raised directly (not wrapped).
-        if type == ProjType.none:
+        if not type:
             # We'd like 'type' to be specified as an optional argument, but a "valid" default could have
             # unintended consequences.
             logger.error("Please specify a valid type (use [red]--help[/red] for options).")
@@ -50,14 +48,11 @@ class AtheneumForge:
 
         # Step 1: construct the generator (creates/validates the config file).
         try:
-            if type == ProjType.cpp:
-                self.generator = project_factory.GeneratedCPP(project_path, project_name, force)
-            else:  # ProjType.python
-                self.generator = project_factory.GeneratedPython(project_path, project_name, force)
+            self.generator = project_factory.GeneratedProject(project_path, type, project_name, force)
         except FileNotFoundError as err:  # missing sources, or no name and no existing config
             logger.error(f"Could not locate project sources or configuration: {err}")
             raise
-        except RuntimeError as err:  # config exists without force, or config processing failed
+        except RuntimeError as err:  # unknown type, config exists without force, or config processing failed
             logger.error(err)
             raise
 
@@ -82,44 +77,39 @@ class AtheneumForge:
             # files are already generated; the repo is usable, so don't abort
 
     def generate_project_files(  # type: ignore
-        self, project_path: Path, git_init: bool = True, submodule_init: bool = True
+        self, project_path: Path, git_init: bool = True, submodule_init: bool = True, initializing: bool = True
     ) -> None:
         """
         (Re-)Generate project from template files.
         If initialize submodules is True, the config path must be within a git repo.
         Initializing submodules will set up the vendor directory.
+        Steps that run only at initialization are skipped unless initializing is True.
         """
         if not self.generator:
-            type = project_factory.GeneratedProject.get_project_type(project_path)
-            if type == project_factory.ProjectType.cpp:
-                self.generator = project_factory.GeneratedCPP(project_path)
-            elif type == project_factory.ProjectType.python:
-                self.generator = project_factory.GeneratedPython(project_path)
-            else:
-                logger.error("Project type was not found.")
+            self.generator = project_factory.GeneratedProject.open(project_path)
 
-        result = self.generator.generate(project_path)  # type: ignore
+        result = self.generator.generate(project_path)
         for r in result:
             logger.info(
                 f"- {r}",
             )
 
         if submodule_init:
-            self._git_init()
-            self._submodule_init()
+            self._git_init(initializing)
+            self._submodule_init(initializing)
         elif git_init:
-            self._git_init()
+            self._git_init(initializing)
 
-    def _submodule_init(self):
+    def _submodule_init(self, initializing: bool) -> None:
         try:
-            steps.run_commands(self.generator.init_submodules())  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.SUBMODULE_INIT}, initializing))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
 
-    def _git_init(self):
+    def _git_init(self, initializing: bool) -> None:
         try:
-            steps.run_commands(self.generator.init_git_repo() + self.generator.init_pre_commit())  # type: ignore
+            steps.run_commands(self.generator.step_commands({steps.GIT_INIT}, initializing))  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
@@ -128,12 +118,12 @@ class AtheneumForge:
         self,
         project_path: Path,
     ) -> None:
-        """Shorthand command that calls generate under the hood.
+        """Generate the project files again and run the steps that run on every run, such as adding new dependencies.
 
         Args:
             project_path
         """
-        return self.generate_project_files(project_path, False, False)
+        return self.generate_project_files(project_path, git_init=False, submodule_init=True, initializing=False)
 
     def add_owner_copyright(self, source_path: Path) -> None:
         env = Environment(loader=FileSystemLoader(Path(__file__).parent, encoding="utf-8"), keep_trailing_newline=True)

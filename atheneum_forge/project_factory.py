@@ -1,33 +1,21 @@
 # SPDX-FileCopyrightText: © 2025 Big Ladder Software <info@bigladdersoftware.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-import sys
-
-if sys.version_info >= (3, 12):
-    from typing import override
-else:
-    from typing_extensions import override
-
+import dataclasses
 import filecmp
 import logging
-import os
 import re
 import shutil
-from abc import ABC, abstractmethod
-from enum import Enum
 from pathlib import Path
-from subprocess import CalledProcessError
 
 import tomli_w
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .engine import config as forge_config
-from .engine import files, merge, render, steps
+from .engine import files, merge, registry, render, steps
 from .engine.file_types import file_type_for
-from .engine.manifest import FileDirective, load_manifest
+from .engine.manifest import FileDirective
 
-THIS_DIR = Path(__file__).resolve().parent
-DATA_DIR = (THIS_DIR / "languages").resolve()
 FORGE_CONFIG = "forge.toml"
 BACKUP_DIR = Path(".forge") / "backup"
 
@@ -35,59 +23,25 @@ BACKUP_DIR = Path(".forge") / "backup"
 logger = logging.getLogger("forge")
 
 
-def underscore(name):
-    return re.sub(r"[-_.]+", "_", name).lower()
-
-
-class ProjectType(str, Enum):
-    none = "none"
-    cpp = "cpp"
-    python = "python"
-
-
-class GeneratedProject(ABC):
-    """_summary_
-
-    Args:
-        ABC (_type_): _description_
+class GeneratedProject:
+    """Generates and updates a project from one layer's manifest and the project's forge.toml configuration.
 
     Raises:
-        RuntimeError: _description_
-        FileNotFoundError: _description_
-        FileNotFoundError: _description_
-        FileNotFoundError: _description_
-        RuntimeError: _description_
+        UnknownLayerError: the layer is not in the registry
+        FileNotFoundError: no project name is given and the project has no configuration
+        RuntimeError: the configuration exists and force is False, or the configuration is invalid
     """
 
-    @staticmethod
-    def get_project_type(project_path: Path) -> ProjectType:
-        try:
-            config_toml = forge_config.read_toml(project_path / FORGE_CONFIG)
-        except FileNotFoundError:
-            return ProjectType.none
-        project_type = config_toml["project_type"]
-        for type in ProjectType:
-            if type.value == project_type:
-                return type
-        return ProjectType.none
+    def __init__(self, project_path: Path, layer: str, project_name: str = "", force: bool = False):
+        """Set up project locations and data dictionaries.
 
-    @property
-    @abstractmethod
-    def source_data_dir(self) -> Path:
-        """The source data has varied values, but common usage"""
-        pass
-
-    @source_data_dir.setter
-    def source_data_dir(self, source_path: Path) -> None:
-        self.source_data_dir = source_path
-
-    def __init__(self, project_path: Path, project_name: str = "", force: bool = False):
-        """Set up project locations and data dictionaries"""
+        With a project name, create the configuration for the layer; without one, read the existing configuration.
+        """
+        self.layer = layer
+        self.source_data_dir = registry.layer_directory(layer)
+        self.manifest = registry.layer_manifest(layer)
         self.target_dir = Path(project_path).resolve()
         self.target_dir.mkdir(parents=True, exist_ok=True)
-
-        path_manifest = self.source_data_dir / "manifest.toml"
-        self.manifest = load_manifest(path_manifest)
         self.do_not_update: set[Path] = set()
 
         configuration_file = self.target_dir / FORGE_CONFIG
@@ -129,6 +83,15 @@ class GeneratedProject(ABC):
             logger.info(f'{configuration_file}" already exists. Use [red]--force[/red] to overwrite.')
             raise RuntimeError(f'{configuration_file}" already exists. Use --force to overwrite.')
 
+    @classmethod
+    def open(cls, project_path: Path) -> "GeneratedProject":
+        """Open an existing project with the layer named by project_type in its configuration."""
+        configuration_file = Path(project_path) / FORGE_CONFIG
+        layer = forge_config.read_toml(configuration_file).get("project_type")
+        if not isinstance(layer, str):
+            raise RuntimeError(f"{configuration_file} does not name its project_type.")
+        return cls(project_path, layer)
+
     def _check_directories(self, project_path: Path) -> None:
         """Ensure that the target (project) directory and config file exist, then collect configuration information.
 
@@ -164,8 +127,13 @@ class GeneratedProject(ABC):
             raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
 
     def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
-        """Return the directives whose condition parameter, if any, is true in the configuration."""
-        return [d for d in directives if d.condition is None or self.configuration[d.condition]]
+        """Return the directives whose condition parameter, if any, is true in the configuration,
+        with the parameter references in their target paths replaced by configured values."""
+        return [
+            dataclasses.replace(d, to=self.environment.from_string(d.to).render(self.configuration))
+            for d in directives
+            if d.condition is None or self.configuration[d.condition]
+        ]
 
     def _generate_files(self, directives: list[FileDirective], dry_run: bool) -> list[str]:
         """Generate the files of the wanted directives, rendering templates and copying other files."""
@@ -288,39 +256,9 @@ class GeneratedProject(ABC):
             prefix = f"{'DRY-RUN(render)':<{width}}: "
         return f"{prefix}{to_path}"
 
-    def _is_git_repo(self) -> bool:
-        cmd = [
-            {
-                "dir": Path(self.target_dir),
-                "cmds": [
-                    "git rev-parse --show-toplevel",
-                ],
-            }
-        ]
-
-        try:
-            toplevel = steps.run_commands(cmd)[0]
-            logger.debug("_is_git_repo: toplevel: %s", toplevel)
-            logger.debug("_is_git_repo: os.getcwd(): %s", os.getcwd())
-            # git emits a trailing newline and forward-slash paths; normalize before comparing.
-            return Path(toplevel.strip()) == Path(os.getcwd())
-        except CalledProcessError:
-            return False
-
-    def init_git_repo(self) -> list:
-        """
-        Return the list of commands required to initialize a git repo. See setup_vendor for structure.
-        """
-        return (
-            [
-                {
-                    "dir": Path(self.target_dir),
-                    "cmds": ["git init --initial-branch=main", "git add .", 'git commit -m "Initial commit"'],
-                }
-            ]
-            if not self._is_git_repo()
-            else []
-        )
+    def step_commands(self, options: set[str], initializing: bool = True) -> list:
+        """Return the commands of the manifest's steps that options enable and that run now."""
+        return steps.step_commands(self.manifest.steps, self.target_dir, self.configuration, options, initializing)
 
     def _toml_value(self, parameter: str, value: str) -> str:
         """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
@@ -360,135 +298,7 @@ class GeneratedProject(ABC):
                     edited.write(line)
         self._load_configuration(forge_config_file)
 
-    @abstractmethod
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        pass
-
-    @abstractmethod
-    def init_submodules(self) -> list:
-        """Return the commands to initialize git submodules."""
-        pass
-
-    @abstractmethod
-    def generate(self, project_path: Path, dry_run: bool) -> list[str]:
-        pass
-
-
-class GeneratedCPP(GeneratedProject):
-    """Generator methods for cpp project"""
-
-    @property
-    def source_data_dir(self) -> Path:
-        return DATA_DIR / "cpp"
-
-    @source_data_dir.setter
-    def source_data_dir(self, source_path: Path) -> None:
-        self.source_data_dir = source_path
-
-    def __init__(self, project_path: Path, project_name: str = "", force: bool = False):
-        """_summary_"""
-        if not self.source_data_dir.exists():
-            raise FileNotFoundError(f"Cannot find atheneum_forge source directory {self.source_data_dir}.")
-
-        super().__init__(project_path, project_name, force)
-
     def generate(self, project_path: Path, dry_run: bool = False) -> list[str]:
-        """_summary_"""
-        result: list[str] = []
+        """Generate or update the project's files and return one status line per file."""
         self._check_directories(project_path)
-        result.extend(self._generate_files(self.manifest.files, dry_run))
-        return result
-
-    @override
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        return [
-            # {
-            #     "dir": Path(self.target_dir),
-            #     "cmds": [
-            #         "uvx pre-commit install",
-            #     ],
-            # }
-        ]
-
-    @override
-    def init_submodules(self) -> list:
-        """Return the commands to initialize git submodules."""
-        return steps.setup_vendor(self.configuration, self.target_dir)
-
-
-class GeneratedPython(GeneratedProject):
-    @property
-    def source_data_dir(self) -> Path:
-        return DATA_DIR / "python"
-
-    @source_data_dir.setter
-    def source_data_dir(self, source_path: Path) -> None:
-        self.source_data_dir = source_path
-
-    def __init__(self, project_path: Path, project_name: str = "", force: bool = False):
-        """_summary_
-
-        Args:
-            project_path (Path): _description_
-            project_name (str): _description_
-
-        """
-        if not self.source_data_dir.exists():
-            raise FileNotFoundError(f"Cannot find atheneum_forge source directory {self.source_data_dir}.")
-
-        super().__init__(project_path, project_name, force)
-
-    @override
-    def _load_configuration(self, configuration_file: Path) -> None:
-        """Load the configuration and derive the package name from the project name."""
-        super()._load_configuration(configuration_file)
-        self.configuration["package_name"] = underscore(self.configuration["project_name"])
-
-    def generate(self, project_path: Path, dry_run: bool = False) -> list[str]:
-        """_summary_"""
-        result: list[str] = []
-        self._check_directories(project_path)
-        # Generate a package folder with the same name as the project
-        for f in files.collect_source_files(
-            self.source_data_dir,
-            self.target_dir,
-            [FileDirective(source="", to=underscore(self.configuration["project_name"]))],
-        ):
-            result.append(
-                self._process_single_file(
-                    f.from_path,
-                    f.to_path,
-                    "",
-                    file_type_for(f.from_path).strategy,
-                    None,
-                    f.mode,
-                    dry_run,
-                )
-            )
-        # TODO: Add __init__.py under project directory
-        result.extend(self._generate_files(self.manifest.files, dry_run))
-        return result
-
-    @override
-    def init_pre_commit(self) -> list:
-        """
-        Return the list of commands required to initialize the pre-commit tool.
-        """
-        return [
-            {
-                "dir": Path(self.target_dir),
-                "cmds": [
-                    "uv run pre-commit install",  # uv run syncs the venv first, so pre-commit gets installed
-                ],
-            }
-        ]
-
-    @override
-    def init_submodules(self) -> list:
-        return []
+        return self._generate_files(self.manifest.files, dry_run)

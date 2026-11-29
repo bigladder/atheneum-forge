@@ -145,6 +145,16 @@ def test_derive_default_param():
     assert actual == expected
 
 
+def test_derived_default_takes_its_argument_from_the_configuration():
+    defaults = {
+        "package_name": {"type": "str", "default": "snake_case(project_name)"},
+        "project_name": {"type": "str", "default": "fallback"},
+    }
+    assert config.derive_default_parameter(defaults, "package_name") == "fallback"
+    merged = config.merge_defaults_into_config({"project_name": "My-Project.Name"}, defaults)
+    assert merged["package_name"] == "my_project_name"
+
+
 def test_derive_default_parameter_with_src_tree():
     all_files = {
         "README.md",
@@ -228,6 +238,20 @@ def test_setup_vendor():
         for ca, ce in zip(actual[idx]["cmds"], expected[idx]["cmds"]):  # type: ignore
             assert ca == ce
     assert actual == expected
+
+
+def test_vendor_step_reports_folders_no_dependency_names(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(console_log, "propagate", True)
+    (tmp_path / "vendor" / "fmt").mkdir(parents=True)
+    (tmp_path / "vendor" / "old_library").mkdir()
+    config = {"deps": [{"name": "fmt", "git_url": "u", "git_checkout": "main"}]}
+
+    with caplog.at_level(logging.WARNING, logger="forge"):
+        commands = steps.vendor_submodules(tmp_path, config)
+
+    assert commands == []
+    assert "old_library" in caplog.text
+    assert "fmt" not in caplog.text
 
 
 def test_render_copyright_template():

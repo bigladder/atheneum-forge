@@ -6,20 +6,23 @@
 Errors name the manifest file and the offending key, so they are addressed to the manifest's author.
 """
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from . import config as forge_config
+from . import steps
 
 MANIFEST_VERSION = 1
+TO_PATH_VARIABLE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
 PARAMETER_TYPES = {"str", "str:glob", "int", "int:year", "int:>=0", "bool", "enum"}
 PARAMETER_KEYS = {"type", "default", "options", "required", "private"}
 DIRECTIVE_KEYS = {"from", "to", "oname", "mode", "add_owner_copyright", "if"}
 FILE_MODES = ("managed", "merge", "onetime")
 DEFAULT_FILE_MODE = "merge"
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
-TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps"}
+TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps", "steps"}
 
 
 class ManifestError(RuntimeError):
@@ -34,7 +37,8 @@ class FileDirective:
     """One entry of a manifest's files list.
 
     `source` is the manifest's `from` path, relative to the layer directory, and may end in a glob.
-    `to` is a directory relative to the project. `condition` names a bool parameter that must be true
+    `to` is a directory relative to the project, in which `{{ parameter }}` is replaced by the parameter's
+    configured value. `condition` names a bool parameter that must be true
     for the file to be generated. `mode` sets who owns the generated file: forge overwrites a managed
     file on every run, merges new content into a merge file, and creates a onetime file only once.
     """
@@ -49,13 +53,15 @@ class FileDirective:
 
 @dataclass
 class Manifest:
-    """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes."""
+    """A validated manifest. `parameters` and `deps` keep the manifest's tables, which engine.config consumes.
+    `steps` names the built-in steps of engine.steps that run after files are generated, in order."""
 
     path: Path = Path()
     version: int = MANIFEST_VERSION
     files: list[FileDirective] = field(default_factory=list)
     parameters: dict[str, dict] = field(default_factory=dict)
     deps: list[dict] = field(default_factory=list)
+    steps: list[str] = field(default_factory=list)
 
 
 def load_manifest(manifest_path: Path) -> Manifest:
@@ -78,6 +84,7 @@ def parse_manifest(data: dict, manifest_path: Path) -> Manifest:
         files=_parse_directives(data.get("files", []), "files", parameters, source_dir, manifest_path),
         parameters=parameters,
         deps=_parse_deps(data.get("deps", []), manifest_path),
+        steps=_parse_steps(data.get("steps", []), manifest_path),
     )
 
 
@@ -127,9 +134,11 @@ def _check_default(name: str, table: dict, tables: dict, manifest_path: Path) ->
                 manifest_path, key, f"refers to {referenced!r}, which is not a parameter with a default"
             )
         return
+    derivation = forge_config.parse_derivation(default)
+    if derivation is not None:
+        _check_derivation(*derivation, data_type, tables, manifest_path, key)
+        return
     if data_type.startswith("int"):
-        if default == "current_year()":
-            return
         _check_type(default, int, manifest_path, key)
         if data_type == "int:>=0" and default < 0:
             raise ManifestError(manifest_path, key, f"must be at least 0, found {default}")
@@ -139,6 +148,23 @@ def _check_default(name: str, table: dict, tables: dict, manifest_path: Path) ->
         _check_type(default, str, manifest_path, key)
         if data_type == "enum" and default not in table["options"]:
             raise ManifestError(manifest_path, key, f"must be one of the options {table['options']}")
+
+
+def _check_derivation(  # noqa: PLR0913, PLR0917
+    function: str, argument: str, data_type: str, tables: dict, manifest_path: Path, key: str
+) -> None:
+    derivation = forge_config.DERIVATIONS[function]
+    if derivation.takes_argument and not argument:
+        raise ManifestError(manifest_path, key, f"{function}() needs the name of a parameter as its argument")
+    if not derivation.takes_argument and argument:
+        raise ManifestError(manifest_path, key, f"{function}() takes no argument")
+    if argument and argument not in tables and argument != "project_name":
+        raise ManifestError(manifest_path, key, f"refers to {argument!r}, which is not a parameter")
+    expected = int if data_type.startswith("int") else bool if data_type == "bool" else str
+    if derivation.result_type is not expected:
+        raise ManifestError(
+            manifest_path, key, f"{function}() gives a {derivation.result_type.__name__}, not a {data_type}"
+        )
 
 
 def _parse_directives(
@@ -164,6 +190,9 @@ def _parse_directives(
             _check_type(entry["add_owner_copyright"], bool, manifest_path, f"{key}.add_owner_copyright")
         if "*" in entry["to"]:
             raise ManifestError(manifest_path, f"{key}.to", "must be a directory, not a glob")
+        for name in TO_PATH_VARIABLE.findall(entry["to"]):
+            if name not in parameters and name != "project_name":
+                raise ManifestError(manifest_path, f"{key}.to", f"refers to {name!r}, which is not a parameter")
         condition = entry.get("if")
         if condition is not None and parameters.get(condition, {}).get("type") != "bool":
             raise ManifestError(manifest_path, f"{key}.if", f"{condition!r} is not a bool parameter")
@@ -207,3 +236,12 @@ def _parse_deps(entries: Any, manifest_path: Path) -> list[dict]:
         if "link_library_spec" in entry:
             _check_type(entry["link_library_spec"], str, manifest_path, f"{key}.link_library_spec")
     return entries
+
+
+def _parse_steps(names: Any, manifest_path: Path) -> list[str]:
+    if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
+        raise ManifestError(manifest_path, "steps", "must be a list of step names")
+    for index, name in enumerate(names):
+        if name not in steps.STEPS:
+            raise ManifestError(manifest_path, f"steps[{index}]", f"{name!r} is not one of {sorted(steps.STEPS)}")
+    return names

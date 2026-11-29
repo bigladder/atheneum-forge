@@ -28,15 +28,15 @@ STATUSES_WITHOUT_CHANGE = ("UP-TO-DATE", "SKIPPED")
 
 
 def _generate_cpp(project_dir: Path) -> None:
-    project_factory.GeneratedCPP(project_dir, "demo").generate(project_dir)
+    project_factory.GeneratedProject(project_dir, "cpp", "demo").generate(project_dir)
 
 
 def _generate_python(project_dir: Path) -> None:
-    project_factory.GeneratedPython(project_dir, "demo").generate(project_dir)
+    project_factory.GeneratedProject(project_dir, "python", "demo").generate(project_dir)
 
 
 def _rerun_cpp(project_dir: Path) -> list[str]:
-    return project_factory.GeneratedCPP(project_dir).generate(project_dir)
+    return project_factory.GeneratedProject.open(project_dir).generate(project_dir)
 
 
 def _tree_fingerprint(project_dir: Path) -> dict[str, str]:
@@ -187,7 +187,7 @@ def test_self_update_preserves_repository_pyproject(tmp_path):
     original = config.read_toml(REPO_ROOT / "pyproject.toml")["project"]
     _copy_repository_files(tmp_path)
 
-    project_factory.GeneratedPython(tmp_path, "atheneum-forge").generate(tmp_path)
+    project_factory.GeneratedProject(tmp_path, "python", "atheneum-forge").generate(tmp_path)
 
     updated_text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
     updated = config.read_toml(tmp_path / "pyproject.toml")["project"]

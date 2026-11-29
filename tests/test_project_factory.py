@@ -13,12 +13,12 @@ from jinja2 import Environment, FileSystemLoader
 
 from atheneum_forge.engine import steps
 from atheneum_forge.engine.manifest import Manifest
-from atheneum_forge.project_factory import GeneratedCPP
+from atheneum_forge.project_factory import GeneratedProject
 
 
-def _bare_cpp(tmp_path, environment=None):
-    """Build a GeneratedCPP without running __init__ (no template/config setup)."""
-    project = GeneratedCPP.__new__(GeneratedCPP)
+def _bare_project(tmp_path, environment=None):
+    """Build a GeneratedProject without running __init__ (no template/config setup)."""
+    project = GeneratedProject.__new__(GeneratedProject)
     project.target_dir = tmp_path
     project.environment = environment
     project.do_not_update = set()
@@ -27,7 +27,7 @@ def _bare_cpp(tmp_path, environment=None):
 
 
 # ---------------------------------------------------------------------------
-# _is_git_repo (high-priority gap #3)
+# steps.is_git_repo (high-priority gap #3)
 #
 # run_commands is faked so the comparison logic is tested deterministically
 # across platforms; the previous code compared raw stdout (trailing newline,
@@ -36,26 +36,42 @@ def _bare_cpp(tmp_path, environment=None):
 
 
 def test_is_git_repo_true_ignores_trailing_newline(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
-    # git appends a newline; the method must still match the current directory.
+    # git appends a newline; the function must still match the current directory.
     monkeypatch.setattr(steps, "run_commands", lambda commands: [os.getcwd() + "\n"])
-    assert project._is_git_repo() is True
+    assert steps.is_git_repo(tmp_path) is True
 
 
 def test_is_git_repo_false_when_toplevel_differs(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
     monkeypatch.setattr(steps, "run_commands", lambda commands: [os.path.join(os.getcwd(), "nested") + "\n"])
-    assert project._is_git_repo() is False
+    assert steps.is_git_repo(tmp_path) is False
 
 
 def test_is_git_repo_false_on_called_process_error(tmp_path, monkeypatch):
-    project = _bare_cpp(tmp_path)
-
     def explode(commands):
         raise CalledProcessError(128, "git rev-parse")
 
     monkeypatch.setattr(steps, "run_commands", explode)
-    assert project._is_git_repo() is False
+    assert steps.is_git_repo(tmp_path) is False
+
+
+def test_step_commands_follow_manifest_order_options_and_run_kind(tmp_path, monkeypatch):
+    project = _bare_project(tmp_path)
+    project.configuration = {"deps": [{"name": "fmt", "git_url": "u", "git_checkout": "main"}]}
+    project.manifest = Manifest(steps=["git-init", "pre-commit-uv", "vendor-submodules"])
+    monkeypatch.setattr(steps, "is_git_repo", lambda target_directory: False)
+
+    def commands(options, initializing=True):
+        return [cmd for c in project.step_commands(options, initializing) for cmd in c["cmds"]]
+
+    assert commands({steps.GIT_INIT}) == [
+        "git init --initial-branch=main",
+        "git add .",
+        'git commit -m "Initial commit"',
+        "uv run pre-commit install",
+    ]
+    assert commands({steps.SUBMODULE_INIT})[0] == "git submodule add u vendor/fmt"
+    assert commands({steps.GIT_INIT}, initializing=False) == []
+    assert commands({steps.SUBMODULE_INIT}, initializing=False)[0] == "git submodule add u vendor/fmt"
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +81,7 @@ def test_is_git_repo_false_on_called_process_error(tmp_path, monkeypatch):
 
 def _config_project(tmp_path, text, parameters):
     (tmp_path / "forge.toml").write_text(text, encoding="utf-8")
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     project.manifest = Manifest(parameters=parameters)
     return project, tmp_path / "forge.toml"
 
@@ -125,7 +141,7 @@ def test_edit_forge_config_preserves_lines_when_no_valid_edits(tmp_path):
 
 def test_edit_forge_config_no_file_is_noop(tmp_path):
     # With no forge.toml present, the call logs and returns without raising or creating a file.
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     project.manifest = Manifest(parameters={"start_year": {"type": "int"}})
     project.edit_forge_config({"start_year": "2030"})
     assert not (tmp_path / "forge.toml").exists()
@@ -137,7 +153,7 @@ def test_edit_forge_config_no_file_is_noop(tmp_path):
 
 
 def test_process_single_file_copy(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("hello", encoding="utf-8")
     dest = tmp_path / "out" / "dest.txt"  # parent does not exist yet
@@ -147,7 +163,7 @@ def test_process_single_file_copy(tmp_path):
 
 
 def test_process_single_file_skips_onetime_existing(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("new", encoding="utf-8")
     dest = tmp_path / "dest.txt"
@@ -158,7 +174,7 @@ def test_process_single_file_skips_onetime_existing(tmp_path):
 
 
 def test_process_single_file_missing_source(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "does_not_exist.txt"
     dest = tmp_path / "dest.txt"
     status = project._process_single_file(source, dest, "", "text", None, mode="merge", dry_run=False)
@@ -167,7 +183,7 @@ def test_process_single_file_missing_source(tmp_path):
 
 
 def test_process_single_file_make_dir(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "a_source_dir"
     source.mkdir()
     dest = tmp_path / "made_dir"
@@ -177,7 +193,7 @@ def test_process_single_file_make_dir(tmp_path):
 
 
 def test_process_single_file_up_to_date(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("same", encoding="utf-8")
     dest = tmp_path / "dest.txt"
@@ -187,7 +203,7 @@ def test_process_single_file_up_to_date(tmp_path):
 
 
 def test_process_single_file_update_static_merges_and_writes_precursors(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("line-a\nline-b\nline-c\n", encoding="utf-8")
     dest = tmp_path / "dest.txt"
@@ -205,7 +221,7 @@ def test_process_single_file_render_template(tmp_path):
     template_dir.mkdir()
     (template_dir / "greeting.txt").write_text("Hello {{ name }}!", encoding="utf-8")
     environment = Environment(loader=FileSystemLoader(template_dir, encoding="utf-8"), keep_trailing_newline=True)
-    project = _bare_cpp(tmp_path, environment=environment)
+    project = _bare_project(tmp_path, environment=environment)
     source = template_dir / "greeting.txt"
     dest = tmp_path / "greeting.txt"
     status = project._process_single_file(
@@ -216,7 +232,7 @@ def test_process_single_file_render_template(tmp_path):
 
 
 def test_process_single_file_dry_run_copy(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("hello", encoding="utf-8")
     dest = tmp_path / "dest.txt"
@@ -226,7 +242,7 @@ def test_process_single_file_dry_run_copy(tmp_path):
 
 
 def test_process_single_file_dry_run_render(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     dest = tmp_path / "dest.txt"
     status = project._process_single_file(source, dest, "", "text", {"name": "x"}, mode="merge", dry_run=True)
@@ -235,7 +251,7 @@ def test_process_single_file_dry_run_render(tmp_path):
 
 
 def test_process_single_file_managed_copy_replaces_and_backs_up(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("forge\n", encoding="utf-8")
     dest = tmp_path / "out" / "dest.txt"
@@ -248,7 +264,7 @@ def test_process_single_file_managed_copy_replaces_and_backs_up(tmp_path):
 
 
 def test_process_single_file_managed_copy_up_to_date_writes_no_backup(tmp_path):
-    project = _bare_cpp(tmp_path)
+    project = _bare_project(tmp_path)
     source = tmp_path / "src.txt"
     source.write_text("forge\n", encoding="utf-8")
     dest = tmp_path / "dest.txt"

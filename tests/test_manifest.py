@@ -74,7 +74,17 @@ def test_error_names_manifest_and_key(tmp_path):
         ({"template-parameters": {"n": {"type": "enum", "options": ["a"], "default": "b"}}}, "n.default"),
         ({"template-parameters": {"n": {"type": "enum"}}}, "template-parameters.n.options"),
         ({"template-parameters": {"n": {"type": "int", "default": "parameter:m"}}}, "template-parameters.n.default"),
+        ({"template-parameters": {"n": {"type": "str", "default": "snake_case()"}}}, "template-parameters.n.default"),
+        (
+            {"template-parameters": {"n": {"type": "str", "default": "snake_case(nam)"}}},
+            "template-parameters.n.default",
+        ),
+        ({"template-parameters": {"n": {"type": "int", "default": "snake_case(project_name)"}}}, "n.default"),
+        ({"template-parameters": {"n": {"type": "int", "default": "current_year(project_name)"}}}, "n.default"),
+        ({"files": [{"from": "LICENSE.txt", "to": "{{ package }}"}]}, "files[0].to"),
         ({"deps": [{"name": "fmt", "git_url": "u"}]}, "deps[0].git_checkout"),
+        ({"steps": ["git-ini"]}, "steps[0]"),
+        ({"steps": "git-init"}, "steps"),
     ],
 )
 def test_invalid_manifest_is_rejected(tmp_path, tables, key):
@@ -96,3 +106,13 @@ def test_glob_source_and_derived_defaults_are_accepted(tmp_path):
     )
     manifest = parse_manifest(data, tmp_path / "manifest.toml")
     assert manifest.files == [FileDirective(source="cmake/*.cmake", to="cmake/.")]
+
+
+def test_derived_package_name_and_templated_target_are_accepted(tmp_path):
+    data = _manifest(
+        tmp_path,
+        files=[{"from": "", "to": "{{ package_name }}"}],
+        **{"template-parameters": {"package_name": {"type": "str", "default": "snake_case(project_name)"}}},
+    )
+    manifest = parse_manifest(data, tmp_path / "manifest.toml")
+    assert manifest.files == [FileDirective(source="", to="{{ package_name }}")]
