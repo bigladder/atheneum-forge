@@ -1,0 +1,47 @@
+{
+    "workbench.editor.highlightModifiedTabs": true,
+    "workbench.tree.renderIndentGuides": "always",  // Change to "onHover" if you don't like the indentation guides
+    "workbench.tree.indent": 12,                    // Default is 8
+    "workbench.colorCustomizations": {
+        // The following four settings highlight unsaved tabs as RED for better visibility
+        // Alternately, set "files.autoSave": "onFocusChange" at the top level to autosave
+        "tab.activeModifiedBorder": "#ff0000",
+        "tab.inactiveModifiedBorder": "#ff0000",
+        "tab.unfocusedActiveModifiedBorder": "#ff0000",
+        "tab.unfocusedInactiveModifiedBorder": "#ff0000",
+
+        // Set the following three custom colors per workspace, if that visual cue desired
+        "titleBar.activeBackground": "#d089ff",
+        "titleBar.activeForeground": "#000000",
+        "statusBar.background":  "#d089ff",
+        "statusBar.foreground": "#000000",
+
+        // Customize the indentation guide color
+        "tree.indentGuidesStroke":"#ddaaff"
+    },
+    "[python]": {
+        "editor.formatOnType": true,
+        "editor.formatOnSave": true,
+        "editor.defaultFormatter": "charliermarsh.ruff"
+    },
+    "[cpp]": {
+        "editor.formatOnType": true,
+        "files.insertFinalNewline": true,
+    },
+    "files.exclude": {
+        "**/.git": false
+    },
+    "python.languageServer": "Pylance",
+    "python.analysis.typeCheckingMode": "basic",
+    // Enable IntelliSense to use extra search paths for import resolution: (TODO: Add path on Linux/Mac OSes)
+    "python.analysis.extraPaths": ["./.venv/Scripts/site-packages"],
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestEnabled": true,
+    "python.testing.pytestArgs": [
+        "tests"
+    ],
+    "files.trimTrailingWhitespace": true,
+    "formatFiles.extensionsToInclude": "h, hh, cpp, cc",
+    "cmake.configureOnOpen": false,
+    "C_Cpp.codeAnalysis.clangTidy.enabled": true
+}

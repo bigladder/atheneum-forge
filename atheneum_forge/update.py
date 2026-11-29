@@ -133,8 +133,8 @@ def _dump_str(extension: str, data: dict) -> StringIO:
             # List indentation subclass isn't usable with safe_dump. (TODO: Consider ruaml.yaml)
             return StringIO(module.dump(data, sort_keys=False, Dumper=IndentDumper))
         case "toml":
-            module = importlib.import_module("toml")
-            return StringIO(module.dump(data))
+            module = importlib.import_module("tomli_w")
+            return StringIO(module.dumps(data))
         case _:
             return StringIO("")
 
