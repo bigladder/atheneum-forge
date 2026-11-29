@@ -20,7 +20,7 @@ except ImportError:
 
 log = logging.getLogger("forge")
 
-UNDEFAULTED_PARAMETERS = {"project_name", "deps", "skip"}
+UNDEFAULTED_PARAMETERS = {"project_name", "project_type", "layers", "deps", "skip"}
 DERIVATION_PATTERN = re.compile(r"(?P<function>\w+)\((?P<argument>\w*)\)")
 
 
@@ -102,10 +102,12 @@ def derive_default_parameter(defaults: dict, key: str, all_files: set | None = N
     return d
 
 
-def create_config_toml(manifest: dict, project_name: str, all_files: set | None = None) -> str:
-    """Create config TOML data from the given manifest."""
-    params = manifest.get("template-parameters", {})
+def create_config_toml(manifest: dict, project_name: str, all_files: set | None = None, project_type: str = "") -> str:
+    """Create config TOML data from the given manifest, naming the project and, if given, its project type."""
+    params = dict(manifest.get("template-parameters", {}))
     params["project_name"] = {"type": "str", "required": True, "default": project_name}
+    if project_type:
+        params["project_type"] = {"type": "str", "required": True, "default": project_type}
     configuration_entries = []
     for p in sorted(params.keys()):
         is_private = params[p].get("private", False)

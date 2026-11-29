@@ -1,0 +1,15 @@
+manifest_version = 1
+mix_in = true
+steps = ["git-init"]
+files = [
+  {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},
+]
+[template-parameters]
+project_short_description = {type="str", default=""}
+start_year = {type="int:year", default="current_year()"}
+name_of_copyright_holder = {type="str", default = "Big Ladder Software"}
+contact_email = {type="str", default = "info@bigladdersoftware.com"}
+SPDX_license_name = {type="str", default = "BSD-3-Clause"}
+version_major = {type="int:>=0", default=0}
+version_minor = {type="int:>=0", default=1}
+version_patch = {type="int:>=0", default=0}

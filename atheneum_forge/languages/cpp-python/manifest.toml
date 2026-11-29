@@ -1,0 +1,6 @@
+manifest_version = 1
+extends = ["cpp", "python"]
+files = [
+  {from="README.md.j2", to=".", mode="onetime", override=true},
+  {from=".gitignore", to=".", mode="onetime", override=true},
+]
