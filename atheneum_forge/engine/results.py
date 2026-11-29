@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class FileStatus(Enum):
-    """What generation did to a file; the value is the label front ends display."""
+    """What generation did, or in a dry run plans to do, to a file; the value is the label front ends display."""
 
     MAKE_DIR = "MAKE DIR"
     COPY = "COPY"
@@ -21,8 +21,8 @@ class FileStatus(Enum):
     SKIPPED_ONETIME = "SKIPPED (one-time)"
     SKIPPED_NO_SOURCE = "SKIPPED (no source file)"
     SKIPPED_BY_CONFIG = "SKIPPED (skip list)"
-    DRY_RUN_COPY = "DRY-RUN(copy)"
-    DRY_RUN_RENDER = "DRY-RUN(render)"
+    OUTDATED_ONETIME = "OUTDATED (one-time)"
+    NOT_GENERATED = "NO LONGER GENERATED"
 
 
 CHANGING_STATUSES = {FileStatus.MAKE_DIR, FileStatus.COPY, FileStatus.RENDER, FileStatus.UPDATE, FileStatus.REPLACE}

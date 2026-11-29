@@ -208,7 +208,9 @@ class ForgeUI(App):
         self.query_one("#status_text", Static).update(str(err))
 
     def _report(self, run: forge.RunResult, success: str) -> None:
-        """Log the result of each file and show the outcome in the status line."""
+        """Log the changed settings and the result of each file, and show the outcome in the status line."""
+        for message in run.setting_messages():
+            logger.info(message)
         for r in run.files:
             logger.info(f"- {r}")
         if run.step_error:

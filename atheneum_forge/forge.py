@@ -10,6 +10,7 @@ ForgeError subclasses, whose messages are meant for display.
 from dataclasses import dataclass, field
 from pathlib import Path
 from subprocess import CalledProcessError
+from typing import Any
 
 from jinja2 import Environment, FileSystemLoader
 
@@ -36,10 +37,24 @@ class Options:
 
 @dataclass
 class RunResult:
-    """The result of each generated file, and the failure of a step, which leaves the generated files in place."""
+    """The settings changed since the last run, the result of each generated file, and the failure of a step,
+    which leaves the generated files in place."""
 
     files: list[FileResult] = field(default_factory=list)
     step_error: CommandFailedError | None = None
+    changed_settings: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+
+    def setting_messages(self) -> list[str]:
+        """Describe each changed setting in a sentence."""
+        messages = []
+        for name, (old, new) in self.changed_settings.items():
+            if old is None:
+                messages.append(f"Setting {name} was added with the value {new!r}.")
+            elif new is None:
+                messages.append(f"Setting {name} was removed; its value was {old!r}.")
+            else:
+                messages.append(f"Setting {name} changed from {old!r} to {new!r}.")
+        return messages
 
 
 def init(project_path: Path, layer: str, project_name: str = "", options: Options = Options()) -> Project:
@@ -81,7 +96,8 @@ def add_owner_copyright(project: Project, source_path: Path) -> None:
 
 
 def _run(project: Project, options: Options, initializing: bool) -> RunResult:
-    result = RunResult(files=project.generate(options.dry_run))
+    changed_settings = project.changed_settings()
+    result = RunResult(files=project.generate(options.dry_run), changed_settings=changed_settings)
     if options.dry_run:
         return result
     enabled = set()

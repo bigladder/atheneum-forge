@@ -36,7 +36,7 @@ Installing the atheneum-forge package will provide two command-line tools: a TUI
 
 Project generation consists of two steps, which may be combined. First, a configuration file is generated (forge.toml), which contains default settings such as the project name and type. If more detailed defaults are desired, the _forge.toml_ file contains project-relevant settings that can be activated by removing the comment character. The project-generation step will automatically import these settings to populate project files (primarily support and build files).
 
-An existing project is kept current with two more commands. _forge-cli config set <path> <parameter>=<value> ..._ changes settings in _forge.toml_, and refuses a parameter the project type does not define or a value of the wrong type. _forge-cli update <path>_ regenerates the project files from _forge.toml_ and the current templates, and adds any dependency that is new to the configuration as a git submodule. The _generate_ and _update_ commands both accept _--dry-run_, which lists what each file would receive without writing anything. A command that fails exits with code 1.
+An existing project is kept current with two more commands. _forge-cli config set <path> <parameter>=<value> ..._ changes settings in _forge.toml_, and refuses a parameter the project type does not define or a value of the wrong type. _forge-cli update <path>_ regenerates the project files from _forge.toml_ and the current templates, and adds any dependency that is new to the configuration as a git submodule. The _generate_ and _update_ commands both accept _--dry-run_, which lists the action planned for each file without writing anything. A command that fails exits with code 1.
 
 >**Note**
 >
@@ -78,11 +78,15 @@ The manifest is a complete description of every file that comprises a project sc
 * _steps_: the built-in steps to run after files are generated, in order. `git-init` creates a git repository with an initial commit, and `pre-commit-uv` installs the pre-commit hooks; both run only when a project is initialized with the git option. `vendor-submodules` runs on every run, including updates, when the submodule option is set: it adds each dependency in _deps_ that is not yet present as a git submodule under _vendor/_, and warns about folders in _vendor/_ that no dependency names.
 
 The `mode` of a file sets what happens when forge runs again on an existing project:
-* `merge` (the default): new content is merged into the existing file with the merge strategy for its file type, and the previous versions are left beside it as `.ours` and `.theirs` files.
-* `managed`: forge owns the file and overwrites it. If the existing content differs, it is first copied to _.forge/backup/_ in the project.
-* `onetime`: the file is created once and then belongs to the project; forge never changes it again.
+* `merge` (the default): new content is merged into the existing file with the merge strategy for its file type. If the merge changes the file, its previous content is first copied to _.forge/backup/_ in the project.
+* `managed`: forge owns the file and overwrites it. If the file was edited since the last run, or the project has no record of the last run, its previous content is first copied to _.forge/backup/_ in the project and the edit is reported.
+* `onetime`: the file is created once and then belongs to the project; forge never changes it again. When the current settings would generate different content, forge reports the file as outdated.
+
+After each run that writes files, forge keeps a record of the run in _.forge/record.toml_: the forge version, the layer, the settings, and a hash (a short fingerprint of the content) of each generated file. The next run compares against the record to report changed settings, edited managed files, outdated one-time files, and files that the current settings no longer generate. Files that are no longer generated are left in place and reported on every run until they are deleted. forge refuses to run when _project_name_ or _project_type_ differs from the record, since it cannot rename a project or change its type; deleting the record makes forge treat the project as new. The record belongs in version control with the project; _.forge/backup/_ does not.
 
 The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
+
+This repository is itself a project of the Python layer. Its _forge.toml_ sets `version_from_git_tags = true`, so the version comes from git tags, and skips the files the repository maintains by hand, whose comments and formatting a merge would drop. To update the repository from its own layer, run _uv run forge-cli update ._ from the top directory.
 
 
 TODO: Format of manifest, to/from options, extra keywords

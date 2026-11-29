@@ -28,8 +28,12 @@ def _fail(err: ForgeError) -> NoReturn:
     raise typer.Exit(code=1) from err
 
 
-def _report(run: forge.RunResult) -> None:
+def _report(run: forge.RunResult, dry_run: bool = False) -> None:
     """Log the result of each file; exit with code 1 if a step failed."""
+    if dry_run:
+        console_log.info("Dry run: nothing was written. Each line shows the planned action.")
+    for message in run.setting_messages():
+        console_log.info(message)
     for r in run.files:
         console_log.info(f"- {r}")
     if run.step_error:
@@ -53,7 +57,7 @@ def generate_project_files(
         run = forge.generate(forge.open_project(project_path), options)
     except ForgeError as err:
         _fail(err)
-    _report(run)
+    _report(run, dry_run)
 
 
 @app.command("init")
@@ -104,7 +108,7 @@ def update_project_files(
         run = forge.update(forge.open_project(project_path), options)
     except ForgeError as err:
         _fail(err)
-    _report(run)
+    _report(run, dry_run)
 
 
 config_app = typer.Typer(help="Read or change a project's forge.toml.")

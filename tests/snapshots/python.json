@@ -12,7 +12,7 @@
   "LICENSE.txt": "5fd9b8cd57dcd0843deb8fbdda284fd09742b502640c21894559c08759f7f821",
   "README.md": "df279a39d89decb009d1533055e1cd345944824dbfcf239ebe60eb44e7a88938",
   "demo/": "directory",
-  "forge.toml": "16b3579f9b6e3178c4de7c9efbd6b8145edf32a24563b897f5509a25374089d3",
-  "pyproject.toml": "3b773b123b7dfd8feb09add537c8133693ce66cc4fdf68191e1210fb2a229117",
+  "forge.toml": "c538c768bfef4b2d4d56cbc426c9f9a0aac9550e1257c66403bfe7188279ed2d",
+  "pyproject.toml": "24f6893d810af39691dfef0cc7c8e66762abbdf4ef420f2be87591b6ceac987b",
   "test/": "directory"
 }

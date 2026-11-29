@@ -58,7 +58,7 @@ def output_name(source_path: Path) -> str:
 def collect_source_files(
     source_directory: Path, target_directory: Path, file_directives: list[FileDirective]
 ) -> list[ProjectFile]:
-    """Expand file directives into source and target file pairs, creating the target directories.
+    """Expand file directives into source and target file pairs.
 
     Args:
         source_directory (Path): the layer directory that directive sources are relative to
@@ -78,10 +78,6 @@ def collect_source_files(
             log.error(f"... 'glob' path: {to_path_with_glob['glob']}")
             raise FileNotFoundError
         to_path = to_path_with_glob["path"]
-        if to_path.is_dir():
-            to_path.mkdir(parents=True, exist_ok=True)
-        else:
-            to_path.parent.mkdir(parents=True, exist_ok=True)
 
         from_path_with_glob = build_path(source_directory, f.source)
         from_path = from_path_with_glob["path"]
@@ -98,8 +94,6 @@ def collect_source_files(
                 to_name = to_path / output_name(from_path)
             project_files.append(ProjectFile(from_path, to_name, mode, add_owner_copyright, is_template(from_path)))
         else:
-            if not to_path.exists():
-                to_path.mkdir(parents=True, exist_ok=True)
             glob = from_path_with_glob["glob"]
             for fpath in from_path.glob(glob):
                 if fpath.is_dir():
