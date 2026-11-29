@@ -14,7 +14,7 @@ from typing import Iterable
 
 from textual import on
 from textual.app import App, ComposeResult
-from textual.containers import Grid, Horizontal, VerticalGroup
+from textual.containers import Grid, Horizontal, HorizontalGroup, VerticalGroup
 from textual.widgets import (
     Button,
     Checkbox,
@@ -28,8 +28,10 @@ from textual.widgets import (
     TabPane,
 )
 
+from . import forge
 from .engine import registry
-from .forge import AtheneumForge
+from .engine.errors import ForgeError
+from .project_factory import Project
 
 logger = logging.getLogger("forge")
 
@@ -70,7 +72,7 @@ class ForgeUI(App):
         self.project_type: str = ""
         self.init_submodules: bool = False
         self.init_repo: bool = False
-        self.forge = AtheneumForge()
+        self.project: Project | None = None
 
     def compose(self) -> ComposeResult:
         self.theme = "nord"
@@ -108,7 +110,14 @@ class ForgeUI(App):
                     id="layout",
                 )
             with TabPane("Update", id="update_pane"):
-                pass
+                yield VerticalGroup(
+                    Input(id="update_path", placeholder="Project directory", classes="forge-elements"),
+                    Checkbox("Add new submodules", True, id="update_submodules"),
+                    HorizontalGroup(
+                        Button("Preview update", id="preview_update", classes="forge-buttons"),
+                        Button("Update", id="update_project", classes="forge-buttons"),
+                    ),
+                )
             with TabPane("Log", id="log_pane"):
                 for handler in logger.handlers:
                     if handler.name == "richHandler-tui":
@@ -144,32 +153,68 @@ class ForgeUI(App):
         if event.control.id == "init_submodules":
             self.init_submodules = self.query_one("#init_submodules", Checkbox).value
 
-    @on(Button.Pressed)
+    @on(Button.Pressed, "#configure_only, #generate_only, #configure_and_generate")
     def generate_forge_data(self, event=Button.Pressed):
         self.save_project_directories()
         assert self.project_dir
         assert self.project_subdirectory
         project_path: Path = self.project_dir / self.project_subdirectory
-        project_name = "" if not self.project_name else self.project_name
-        project_type = self.project_type
-        match event.button.id:
-            case "configure_only":  # TODO: modal screen to issue force command
-                self.forge.initialize_configuration(
-                    project_path, project_name, project_type, False, self.init_repo, self.init_submodules, True
-                )
-            case "generate_only":
-                self.forge.generate_project_files(
-                    project_path,
-                    self.init_repo,
-                    self.init_submodules,
-                )
-            case "configure_and_generate":
-                self.forge.initialize_configuration(
-                    project_path, project_name, project_type, True, self.init_repo, self.init_submodules, True
-                )
-                self.query_one("#status_text", Static).update(
-                    f"Project successfully generated at {project_path}. See Log for details."
-                )
+        options = forge.Options(git_init=self.init_repo, submodule_init=self.init_submodules, force=True)
+        status = self.query_one("#status_text", Static)
+        try:
+            match event.button.id:
+                case "configure_only":  # TODO: modal screen to issue force command
+                    self.project = forge.init(project_path, self.project_type, self.project_name, options)
+                    status.update(f"Project configured at {project_path}.")
+                    return
+                case "generate_only":
+                    self.project = forge.open_project(project_path)
+                case "configure_and_generate":
+                    self.project = forge.init(project_path, self.project_type, self.project_name, options)
+                case _:
+                    return
+            run = forge.generate(self.project, options)
+        except ForgeError as err:
+            self._show_error(err)
+            return
+        self.query_one("#update_path", Input).value = str(project_path)
+        self._report(run, f"Project successfully generated at {project_path}.")
+
+    @on(Button.Pressed, "#preview_update, #update_project")
+    def update_project(self, event: Button.Pressed) -> None:
+        path_text = self.query_one("#update_path", Input).value
+        if not path_text:
+            self.query_one("#status_text", Static).update("Enter the project directory to update.")
+            return
+        project_path = Path(path_text)
+        options = forge.Options(
+            git_init=False,
+            submodule_init=self.query_one("#update_submodules", Checkbox).value,
+            dry_run=event.button.id == "preview_update",
+        )
+        try:
+            self.project = forge.open_project(project_path)
+            run = forge.update(self.project, options)
+        except ForgeError as err:
+            self._show_error(err)
+            return
+        if options.dry_run:
+            self._report(run, f"Preview of the update of {project_path} is in the Log.")
+        else:
+            self._report(run, f"Project at {project_path} updated.")
+
+    def _show_error(self, err: ForgeError) -> None:
+        logger.error(err)
+        self.query_one("#status_text", Static).update(str(err))
+
+    def _report(self, run: forge.RunResult, success: str) -> None:
+        """Log the result of each file and show the outcome in the status line."""
+        for r in run.files:
+            logger.info(f"- {r}")
+        if run.step_error:
+            self._show_error(run.step_error)
+        else:
+            self.query_one("#status_text", Static).update(f"{success} See Log for details.")
 
     async def action_quit(self):
         self.exit()

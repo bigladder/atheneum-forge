@@ -6,17 +6,11 @@ after the folder."""
 
 from pathlib import Path
 
+from .errors import UnknownLayerError
 from .manifest import Manifest, load_manifest
 
 LAYERS_DIR = Path(__file__).resolve().parents[1] / "languages"
 MANIFEST_NAME = "manifest.toml"
-
-
-class UnknownLayerError(RuntimeError):
-    """A project type names no layer."""
-
-    def __init__(self, name: str, known: list[str]):
-        super().__init__(f"Unknown project type {name!r}; the project types are {known}.")
 
 
 def layer_directories(search_paths: tuple[Path, ...] = (LAYERS_DIR,)) -> dict[str, Path]:

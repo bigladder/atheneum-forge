@@ -1,140 +1,97 @@
 # SPDX-FileCopyrightText: © 2025 Big Ladder Software <info@bigladdersoftware.com>
 # SPDX-License-Identifier: BSD-3-Clause
 
-import logging
-import re
+"""The forge service: the operations that the command-line tool and the text interface share.
+
+The service holds no state; each operation takes the Project it acts on. Problems the user can fix are raised as
+ForgeError subclasses, whose messages are meant for display.
+"""
+
+from dataclasses import dataclass, field
 from pathlib import Path
 from subprocess import CalledProcessError
 
 from jinja2 import Environment, FileSystemLoader
 
-from atheneum_forge import project_factory
 from atheneum_forge.engine import render, steps
-
-logger = logging.getLogger("forge")
-
-
-def normalize(name):
-    return re.sub(r"[-_.]+", "-", name).lower()
+from atheneum_forge.engine.errors import CommandFailedError, ForgeError
+from atheneum_forge.engine.results import FileResult
+from atheneum_forge.project_factory import Project
 
 
-class AtheneumForge:
-    def __init__(self):
-        self.generator: project_factory.GeneratedProject | None = None
+@dataclass(frozen=True)
+class Options:
+    """Choices for one run of forge.
 
-    def initialize_configuration(  # noqa: PLR0913, PLR0917
-        self,
-        project_path: Path,
-        project_name: str,
-        type: str = "",
-        generate: bool = True,
-        git_init: bool = True,
-        submodule_init: bool = True,
-        force: bool = False,
-    ) -> None:
-        """
-        Generate a directory and empty config file for the given project type, which names a layer in the
-        registry. (Existing configuation files will not be overwritten without the --force flag.)
-        """
-        if not project_name:
-            project_name = Path(project_path).resolve().name  # normalized or raw?
+    git_init enables the git steps and submodule_init the dependency steps; adding submodules needs a git
+    repository, so submodule_init enables the git steps as well. A dry run reports the files without writing them
+    and runs no steps. force lets init overwrite an existing configuration.
+    """
 
-        # Deliberate control flow: invalid type is a usage error, raised directly (not wrapped).
-        if not type:
-            # We'd like 'type' to be specified as an optional argument, but a "valid" default could have
-            # unintended consequences.
-            logger.error("Please specify a valid type (use [red]--help[/red] for options).")
-            raise RuntimeError("No project type specified.")
+    git_init: bool = True
+    submodule_init: bool = True
+    dry_run: bool = False
+    force: bool = False
 
-        # Step 1: construct the generator (creates/validates the config file).
-        try:
-            self.generator = project_factory.GeneratedProject(project_path, type, project_name, force)
-        except FileNotFoundError as err:  # missing sources, or no name and no existing config
-            logger.error(f"Could not locate project sources or configuration: {err}")
-            raise
-        except RuntimeError as err:  # unknown type, config exists without force, or config processing failed
-            logger.error(err)
-            raise
 
-        if (git_init or submodule_init) and not generate:
-            # In a python project the pre-commit tool is only installed once pyproject.toml is read,
-            # so it can't be called without file generation.
-            logger.info(
-                "Git repository not initialized ([red]--no-git-init[/] applied). Please generate project files first."
-            )
+@dataclass
+class RunResult:
+    """The result of each generated file, and the failure of a step, which leaves the generated files in place."""
 
-        if not generate:
-            return
+    files: list[FileResult] = field(default_factory=list)
+    step_error: CommandFailedError | None = None
 
-        # Step 2: generate project files (and optionally init git/submodules).
-        try:
-            self.generate_project_files(project_path, git_init=git_init, submodule_init=submodule_init)
-        except (FileNotFoundError, RuntimeError) as err:  # _check_directories / collect_source_files / manifest
-            logger.error(f"Project files could not be generated: {err}")
-            raise
-        except CalledProcessError as err:  # bubbled up from _git_init / _submodule_init
-            logger.error(f"Git/submodule initialization failed: {err}")
-            # files are already generated; the repo is usable, so don't abort
 
-    def generate_project_files(  # type: ignore
-        self, project_path: Path, git_init: bool = True, submodule_init: bool = True, initializing: bool = True
-    ) -> None:
-        """
-        (Re-)Generate project from template files.
-        If initialize submodules is True, the config path must be within a git repo.
-        Initializing submodules will set up the vendor directory.
-        Steps that run only at initialization are skipped unless initializing is True.
-        """
-        if not self.generator:
-            self.generator = project_factory.GeneratedProject.open(project_path)
+def init(project_path: Path, layer: str, project_name: str = "", options: Options = Options()) -> Project:
+    """Write the configuration of a new project of the given layer; the name defaults to the directory name."""
+    if not layer:
+        raise ForgeError("No project type specified.")
+    if not project_name:
+        project_name = Path(project_path).resolve().name
+    return Project.create(project_path, layer, project_name, options.force)
 
-        result = self.generator.generate(project_path)
-        for r in result:
-            logger.info(
-                f"- {r}",
-            )
 
-        if submodule_init:
-            self._git_init(initializing)
-            self._submodule_init(initializing)
-        elif git_init:
-            self._git_init(initializing)
+def open_project(project_path: Path) -> Project:
+    """Open the existing project at project_path."""
+    return Project.open(project_path)
 
-    def _submodule_init(self, initializing: bool) -> None:
-        try:
-            steps.run_commands(self.generator.step_commands({steps.SUBMODULE_INIT}, initializing))  # type: ignore
-        except CalledProcessError as err:
-            logger.error(err)
-            raise err
 
-    def _git_init(self, initializing: bool) -> None:
-        try:
-            steps.run_commands(self.generator.step_commands({steps.GIT_INIT}, initializing))  # type: ignore
-        except CalledProcessError as err:
-            logger.error(err)
-            raise err
+def generate(project: Project, options: Options = Options()) -> RunResult:
+    """Generate the project's files, then run the steps that the options enable."""
+    return _run(project, options, initializing=True)
 
-    def update_project_files(
-        self,
-        project_path: Path,
-    ) -> None:
-        """Generate the project files again and run the steps that run on every run, such as adding new dependencies.
 
-        Args:
-            project_path
-        """
-        return self.generate_project_files(project_path, git_init=False, submodule_init=True, initializing=False)
+def update(project: Project, options: Options = Options(git_init=False)) -> RunResult:
+    """Generate the project's files again, then run the enabled steps that run on every run."""
+    return _run(project, options, initializing=False)
 
-    def add_owner_copyright(self, source_path: Path) -> None:
-        env = Environment(loader=FileSystemLoader(Path(__file__).parent, encoding="utf-8"), keep_trailing_newline=True)
-        for file in source_path.iterdir():
-            if self.generator:
-                render.prepend_copyright_to_copy(
-                    file, render.render_copyright_string(env, self.generator.configuration, file)
-                )
-            else:
-                logger.info("Select a project type before adding copyright to files.")
 
-    def edit_config(self, edits: dict[str, str]) -> None:
-        if self.generator:
-            self.generator.edit_forge_config(edits)
+def edit_config(project: Project, edits: dict[str, str]) -> None:
+    """Set parameters in the project's configuration and reload it."""
+    project.edit_config(edits)
+
+
+def add_owner_copyright(project: Project, source_path: Path) -> None:
+    """Prepend the project's copyright notice to each file in source_path that lacks one."""
+    environment = Environment(
+        loader=FileSystemLoader(Path(__file__).parent, encoding="utf-8"), keep_trailing_newline=True
+    )
+    for file in source_path.iterdir():
+        render.prepend_copyright_to_copy(file, render.render_copyright_string(environment, project.configuration, file))
+
+
+def _run(project: Project, options: Options, initializing: bool) -> RunResult:
+    result = RunResult(files=project.generate(options.dry_run))
+    if options.dry_run:
+        return result
+    enabled = set()
+    if options.git_init or options.submodule_init:
+        enabled.add(steps.GIT_INIT)
+    if options.submodule_init:
+        enabled.add(steps.SUBMODULE_INIT)
+    try:
+        steps.run_commands(project.step_commands(enabled, initializing))
+    except CalledProcessError as err:
+        detail = f": {err.stderr.strip()}" if err.stderr else ""
+        result.step_error = CommandFailedError(f"'{err.cmd}' failed with exit code {err.returncode}{detail}")
+    return result

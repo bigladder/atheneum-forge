@@ -19,24 +19,24 @@ from pathlib import Path
 
 import pytest
 
-from atheneum_forge import project_factory
 from atheneum_forge.engine import config
+from atheneum_forge.engine.results import FileResult, FileStatus
+from atheneum_forge.project_factory import Project
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT_DIR = Path(__file__).resolve().parent / "snapshots"
-STATUSES_WITHOUT_CHANGE = ("UP-TO-DATE", "SKIPPED")
 
 
 def _generate_cpp(project_dir: Path) -> None:
-    project_factory.GeneratedProject(project_dir, "cpp", "demo").generate(project_dir)
+    Project.create(project_dir, "cpp", "demo").generate()
 
 
 def _generate_python(project_dir: Path) -> None:
-    project_factory.GeneratedProject(project_dir, "python", "demo").generate(project_dir)
+    Project.create(project_dir, "python", "demo").generate()
 
 
-def _rerun_cpp(project_dir: Path) -> list[str]:
-    return project_factory.GeneratedProject.open(project_dir).generate(project_dir)
+def _rerun_cpp(project_dir: Path) -> list[FileResult]:
+    return Project.open(project_dir).generate()
 
 
 def _tree_fingerprint(project_dir: Path) -> dict[str, str]:
@@ -53,8 +53,8 @@ def _tree_fingerprint(project_dir: Path) -> dict[str, str]:
     return fingerprint
 
 
-def _changed_entries(results: list[str]) -> list[str]:
-    return [r for r in results if not r.startswith(STATUSES_WITHOUT_CHANGE)]
+def _changed_entries(results: list[FileResult]) -> list[FileResult]:
+    return [r for r in results if r.changed]
 
 
 # --- snapshots of initial generation -----------------------------------------
@@ -108,9 +108,10 @@ def test_rerun_leaves_skipped_file_untouched(tmp_path):
     clang_tidy = project_dir / ".clang-tidy"
     clang_tidy.write_text("Checks: '-*'\n", encoding="utf-8")
 
-    _rerun_cpp(project_dir)
+    results = _rerun_cpp(project_dir)
 
     assert clang_tidy.read_text(encoding="utf-8") == "Checks: '-*'\n"
+    assert [r.status for r in results if r.path.name == ".clang-tidy"] == [FileStatus.SKIPPED_BY_CONFIG]
 
 
 def test_file_with_condition_follows_its_setting(tmp_path):
@@ -139,7 +140,7 @@ def test_rerun_replaces_edited_managed_file_and_keeps_backup(tmp_path):
     assert dockerfile.read_text(encoding="utf-8") == generated
     backup = project_dir / ".forge" / "backup" / "Dockerfile.format"
     assert backup.read_text(encoding="utf-8") == generated + "# local edit\n"
-    assert [r for r in _changed_entries(results) if r.startswith("REPLACE")]
+    assert [r for r in results if r.status is FileStatus.REPLACE]
 
 
 def test_rerun_with_unchanged_config_changes_nothing(tmp_path):
@@ -187,7 +188,7 @@ def test_self_update_preserves_repository_pyproject(tmp_path):
     original = config.read_toml(REPO_ROOT / "pyproject.toml")["project"]
     _copy_repository_files(tmp_path)
 
-    project_factory.GeneratedProject(tmp_path, "python", "atheneum-forge").generate(tmp_path)
+    Project.create(tmp_path, "python", "atheneum-forge").generate()
 
     updated_text = (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
     updated = config.read_toml(tmp_path / "pyproject.toml")["project"]

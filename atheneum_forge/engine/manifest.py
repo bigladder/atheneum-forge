@@ -13,6 +13,7 @@ from typing import Any
 
 from . import config as forge_config
 from . import steps
+from .errors import ManifestError
 
 MANIFEST_VERSION = 1
 TO_PATH_VARIABLE = re.compile(r"\{\{\s*(\w+)\s*\}\}")
@@ -23,13 +24,6 @@ FILE_MODES = ("managed", "merge", "onetime")
 DEFAULT_FILE_MODE = "merge"
 DEPENDENCY_KEYS = {"name", "git_url", "git_checkout", "add_to_cmake", "link_library_spec"}
 TOP_LEVEL_KEYS = {"manifest_version", "files", "template-parameters", "deps", "steps"}
-
-
-class ManifestError(RuntimeError):
-    """A manifest does not conform to the manifest schema."""
-
-    def __init__(self, manifest_path: Path, key: str, problem: str):
-        super().__init__(f"{manifest_path}: {key}: {problem}")
 
 
 @dataclass(frozen=True)
