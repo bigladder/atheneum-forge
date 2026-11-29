@@ -15,6 +15,7 @@ from typing import Iterable
 from textual import on
 from textual.app import App, ComposeResult
 from textual.containers import Grid, Horizontal, HorizontalGroup, VerticalGroup
+from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
     Checkbox,
@@ -31,7 +32,7 @@ from textual.widgets import (
 from . import forge
 from .engine import registry
 from .engine.errors import ForgeError
-from .project_factory import Project
+from .project_factory import FORGE_CONFIG, Project
 
 logger = logging.getLogger("forge")
 
@@ -55,6 +56,35 @@ class FolderTree(DirectoryTree):
     @override
     def filter_paths(self, paths: Iterable[Path]) -> Iterable[Path]:
         return [path for path in paths if path.is_dir()]
+
+
+class ConfirmOverwrite(ModalScreen[bool]):
+    """A dialog that asks whether to overwrite an existing forge.toml; it returns True to overwrite."""
+
+    BINDINGS = [("escape", "cancel", "Keep the configuration")]
+
+    def __init__(self, configuration_file: Path) -> None:
+        super().__init__()
+        self.configuration_file = configuration_file
+
+    def compose(self) -> ComposeResult:
+        yield Grid(
+            Static(
+                f"{self.configuration_file} already exists. Replace it with a new configuration?",
+                id="confirm_question",
+            ),
+            Button("Overwrite", variant="error", id="confirm_overwrite"),
+            Button("Keep", variant="primary", id="keep_configuration"),
+            id="confirm_dialog",
+        )
+
+    @on(Button.Pressed, "#confirm_overwrite")
+    def overwrite(self) -> None:
+        self.dismiss(True)
+
+    @on(Button.Pressed, "#keep_configuration")
+    def action_cancel(self) -> None:
+        self.dismiss(False)
 
 
 class ForgeUI(App):
@@ -154,16 +184,33 @@ class ForgeUI(App):
             self.init_submodules = self.query_one("#init_submodules", Checkbox).value
 
     @on(Button.Pressed, "#configure_only, #generate_only, #configure_and_generate")
-    def generate_forge_data(self, event=Button.Pressed):
+    def generate_forge_data(self, event: Button.Pressed) -> None:
+        """Configure or generate the project; before a configuration replaces an existing forge.toml, ask."""
         self.save_project_directories()
         assert self.project_dir
         assert self.project_subdirectory
         project_path: Path = self.project_dir / self.project_subdirectory
-        options = forge.Options(git_init=self.init_repo, submodule_init=self.init_submodules, force=True)
+        button = event.button.id
+        configuration_file = project_path / FORGE_CONFIG
+        if button == "generate_only" or not configuration_file.exists():
+            self._configure_and_generate(project_path, button, force=False)
+            return
+
+        def answer(overwrite: bool | None) -> None:
+            if overwrite:
+                self._configure_and_generate(project_path, button, force=True)
+            else:
+                self.query_one("#status_text", Static).update(f"Kept {configuration_file}; nothing was changed.")
+
+        self.push_screen(ConfirmOverwrite(configuration_file), answer)
+
+    def _configure_and_generate(self, project_path: Path, button: str | None, force: bool) -> None:
+        """Run the action of the pressed Initial tab button; force lets a configuration overwrite forge.toml."""
+        options = forge.Options(git_init=self.init_repo, submodule_init=self.init_submodules, force=force)
         status = self.query_one("#status_text", Static)
         try:
-            match event.button.id:
-                case "configure_only":  # TODO: modal screen to issue force command
+            match button:
+                case "configure_only":
                     self.project = forge.init(project_path, self.project_type, self.project_name, options)
                     status.update(f"Project configured at {project_path}.")
                     return
