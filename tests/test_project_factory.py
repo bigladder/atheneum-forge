@@ -77,7 +77,7 @@ def test_edit_forge_config_updates_and_uncomments(tmp_path):
     )
     project.edit_forge_config({"start_year": "2030"})
     contents = config_file.read_text(encoding="utf-8")
-    assert 'start_year = "2030"' in contents
+    assert "start_year = 2030" in contents  # integers are written unquoted
     assert "# start_year" not in contents  # the comment marker is removed
     assert 'project_name = "Demo"' in contents
 
@@ -91,8 +91,21 @@ def test_edit_forge_config_matches_parameter_exactly(tmp_path):
     )
     project.edit_forge_config({"version": "9"})
     contents = config_file.read_text(encoding="utf-8")
-    assert 'version = "9"' in contents
+    assert "version = 9" in contents
     assert "version_major = 0" in contents
+
+
+def test_edit_forge_config_writes_typed_values_and_keeps_other_lines(tmp_path):
+    project, config_file = _config_project(
+        tmp_path,
+        '# description = ""\n# use_app = false\nname = "fmt" # <- name of the dependency\n',
+        {"description": {"type": "str"}, "use_app": {"type": "bool"}},
+    )
+    project.edit_forge_config({"description": "Widget library", "use_app": "true"})
+    contents = config_file.read_text(encoding="utf-8")
+    assert 'description = "Widget library"' in contents
+    assert "use_app = true" in contents
+    assert 'name = "fmt" # <- name of the dependency' in contents
 
 
 def test_edit_forge_config_preserves_lines_when_no_valid_edits(tmp_path):

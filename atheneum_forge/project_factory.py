@@ -14,12 +14,12 @@ import os
 import re
 import shutil
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from subprocess import CalledProcessError
 
-from jinja2 import Environment, FileSystemLoader
+import tomli_w
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from . import core, update
 
@@ -92,7 +92,9 @@ class GeneratedProject(ABC):
         template_files = core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
-            loader=FileSystemLoader(template_directories, encoding="utf-8"), keep_trailing_newline=True
+            loader=FileSystemLoader(template_directories, encoding="utf-8"),
+            keep_trailing_newline=True,
+            undefined=StrictUndefined,
         )
 
         if not project_name:  # Assume configuration toml exists, find name there
@@ -101,7 +103,7 @@ class GeneratedProject(ABC):
                     f"No project name given and no existing configuration exists at path {project_path}"
                 )
             else:
-                self.configuration = core.read_toml(configuration_file)
+                self._load_configuration(configuration_file)
                 self.do_not_update = set(
                     [
                         Path(self.target_dir, exclude_file).resolve()
@@ -112,15 +114,7 @@ class GeneratedProject(ABC):
             config_str = core.create_config_toml(self.manifest, project_name)
             with open(configuration_file, "w", encoding="utf-8") as fid:
                 fid.write(config_str)
-
-            target_files: set[Path] = core.list_files_in(self.target_dir)
-            try:
-                # Read the created file back into a member dictionary
-                self.configuration = core.merge_defaults_into_config(
-                    core.read_toml(configuration_file), self.manifest["template-parameters"], target_files
-                )
-            except (TypeError, RuntimeError, FileNotFoundError):
-                raise RuntimeError("Error while processing config file.")
+            self._load_configuration(configuration_file)
         else:
             logger.info(f'{configuration_file}" already exists. Use [red]--force[/red] to overwrite.')
             raise RuntimeError(f'{configuration_file}" already exists. Use --force to overwrite.')
@@ -147,6 +141,25 @@ class GeneratedProject(ABC):
             raise FileNotFoundError(f'Config file "{configuration_file}" doesn\'t exist.')
         if not configuration_file.is_file():
             raise FileNotFoundError(f'Config "{configuration_file}" is not a file.')
+
+    def _load_configuration(self, configuration_file: Path) -> None:
+        """Read the configuration file and complete it with manifest defaults and parameters derived from the tree."""
+        try:
+            self.configuration = core.merge_defaults_into_config(
+                core.read_toml(configuration_file),
+                self.manifest["template-parameters"],
+                core.list_files_in(self.target_dir),
+            )
+        except (TypeError, RuntimeError, FileNotFoundError) as err:
+            raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
+
+    def _update_strategy(self, from_path: Path) -> str:
+        """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
+        strategies = self.manifest["update-strategies"]
+        for suffix in reversed(from_path.suffixes):
+            if suffix.lstrip(".") in strategies:
+                return strategies[suffix.lstrip(".")]
+        return strategies.get("", "text")
 
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
@@ -258,14 +271,15 @@ class GeneratedProject(ABC):
             else []
         )
 
-    @dataclass
-    class CommentedTomlEntry:
-        comment: str
-        parameter: str
-        value: str
-
-        def __str__(self):
-            return f"{self.comment}{self.parameter} = {self.value}\n"
+    def _toml_value(self, parameter: str, value: str) -> str:
+        """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
+        data_type = str(self.manifest["template-parameters"][parameter].get("type", "str"))
+        typed_value: str | int | bool = value
+        if data_type.startswith("int"):
+            typed_value = int(value)
+        elif data_type == "bool":
+            typed_value = value.strip().lower() in {"true", "1", "yes", "on"}
+        return tomli_w.dumps({parameter: typed_value}).split("=", 1)[1].strip()
 
     def edit_forge_config(self, edits: dict[str, str]) -> None:
         """
@@ -285,30 +299,17 @@ class GeneratedProject(ABC):
             logger.info(f"No configuration file at {forge_config_file}; nothing to edit.")
             return
 
-        # First, categorize the config file entries into active and inactive (commented) entries
-        commented_toml: list[GeneratedProject.CommentedTomlEntry | str] = []
         with open(forge_config_file, "r", encoding="utf-8") as config_file:
-            for line in config_file:
-                config_line = re.match(r"(?P<comment>(^# )?)(?P<parameter>\S*) = (?P<value>\S*)", line)
-                if config_line:
-                    commented_toml.append(
-                        GeneratedProject.CommentedTomlEntry(
-                            config_line.group("comment"), config_line.group("parameter"), config_line.group("value")
-                        )
-                    )
-                else:
-                    commented_toml.append(line)
+            lines = config_file.readlines()
         with open(forge_config_file, "w", encoding="utf-8") as edited:
-            for entry in commented_toml:  # Preserve line-ordering from original file
-                if not isinstance(entry, GeneratedProject.CommentedTomlEntry):  # e.g. "[[deps]]"
-                    edited.write(entry)
+            for line in lines:
+                config_line = re.match(r"(# )?(?P<parameter>\S*) = ", line)
+                parameter = config_line.group("parameter") if config_line else ""
+                if parameter in configuration_changes:
+                    edited.write(f"{parameter} = {self._toml_value(parameter, configuration_changes[parameter])}\n")
                 else:
-                    if entry.parameter in configuration_changes:  # Exact-match the requested change
-                        entry.value = f'"{configuration_changes[entry.parameter]}"'  # Quote for compatibility
-                        entry.comment = ""
-                    edited.write(str(entry))  # Always rewrite the line, changed or not
-        # Re-load to memory
-        self.configuration = core.read_toml(forge_config_file)
+                    edited.write(line)
+        self._load_configuration(forge_config_file)
 
     @abstractmethod
     def init_pre_commit(self) -> list:
@@ -351,10 +352,7 @@ class GeneratedCPP(GeneratedProject):
         self._check_directories(project_path)
         for f in core.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
             if f.to_path.resolve() not in self.do_not_update:
-                update_type = "txt"  # TODO: robustify default
-                for file_type in f.from_path.suffixes:
-                    if file_type.lstrip(".") in self.manifest["update-strategies"]:
-                        update_type = self.manifest["update-strategies"][file_type.lstrip(".")]
+                update_type = self._update_strategy(f.from_path)
                 copyright_text = (
                     core.render_copyright_string(self.environment, self.configuration, f.to_path)
                     if f.add_owner_copyright
@@ -379,7 +377,7 @@ class GeneratedCPP(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         None,
                         f.onetime,
                         dry_run,
@@ -432,7 +430,11 @@ class GeneratedPython(GeneratedProject):
 
         super().__init__(project_path, project_name, force)
 
-        self.configuration["package_name"] = f"{underscore(self.configuration['project_name'])}"
+    @override
+    def _load_configuration(self, configuration_file: Path) -> None:
+        """Load the configuration and derive the package name from the project name."""
+        super()._load_configuration(configuration_file)
+        self.configuration["package_name"] = underscore(self.configuration["project_name"])
 
     def generate(self, project_path: Path, dry_run: bool = False) -> list[str]:
         """_summary_"""
@@ -449,7 +451,7 @@ class GeneratedPython(GeneratedProject):
                     f.from_path,
                     f.to_path,
                     "",
-                    self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                    self._update_strategy(f.from_path),
                     None,
                     f.onetime,
                     dry_run,
@@ -468,7 +470,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         None,
                         f.onetime,
                         dry_run,
@@ -486,7 +488,7 @@ class GeneratedPython(GeneratedProject):
                         f.from_path,
                         f.to_path,
                         copyright_text,
-                        self.manifest["update-strategies"][f.from_path.suffix.lstrip(".")],
+                        self._update_strategy(f.from_path),
                         self.configuration,
                         f.onetime,
                         dry_run,
