@@ -8,7 +8,8 @@ from subprocess import CalledProcessError
 
 from jinja2 import Environment, FileSystemLoader
 
-from atheneum_forge import core, project_factory
+from atheneum_forge import project_factory
+from atheneum_forge.engine import render, steps
 
 logger = logging.getLogger("forge")
 
@@ -111,14 +112,14 @@ class AtheneumForge:
 
     def _submodule_init(self):
         try:
-            core.run_commands(self.generator.init_submodules())  # type: ignore
+            steps.run_commands(self.generator.init_submodules())  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
 
     def _git_init(self):
         try:
-            core.run_commands(self.generator.init_git_repo() + self.generator.init_pre_commit())  # type: ignore
+            steps.run_commands(self.generator.init_git_repo() + self.generator.init_pre_commit())  # type: ignore
         except CalledProcessError as err:
             logger.error(err)
             raise err
@@ -138,8 +139,8 @@ class AtheneumForge:
         env = Environment(loader=FileSystemLoader(Path(__file__).parent, encoding="utf-8"), keep_trailing_newline=True)
         for file in source_path.iterdir():
             if self.generator:
-                core.prepend_copyright_to_copy(
-                    file, core.render_copyright_string(env, self.generator.configuration, file)
+                render.prepend_copyright_to_copy(
+                    file, render.render_copyright_string(env, self.generator.configuration, file)
                 )
             else:
                 logger.info("Select a project type before adding copyright to files.")
