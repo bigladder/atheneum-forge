@@ -1,4 +1,16 @@
-static = [
+manifest_version = 1
+files = [
+  {from="main_CMakeLists.txt.j2", to=".", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
+  {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},
+  {from="README.md.j2", to=".", mode="onetime", add_owner_copyright=true},
+  {from="src/src_CMakeLists.txt.j2", to="src/.", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
+  {from="vendor/vendor_CMakeLists.txt.j2", to="vendor/.", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
+  {from="test/test_CMakeLists.txt.j2", to="test/.", oname="CMakeLists.txt", mode="managed", add_owner_copyright=true},
+  {from="Dockerfile.format.j2", to=".", mode="managed"},
+  {from="app/app_CMakeLists.txt.j2", to="app/.", oname="CMakeLists.txt", mode="managed", if="use_app", add_owner_copyright=true},
+  {from=".github/workflows/clang-format-check.yml.j2", to=".github/workflows/.", mode="managed"},
+  {from="Taskfile.yml.j2", to=".", mode="onetime", if="use_taskfile"},
+  {from=".clang-tidy.j2", to="."},
   {from="cmake/build-options-interface.cmake", to="cmake/."},
   {from="cmake/get-git-hash.cmake", to="cmake/."},
   {from="cmake/git-versioning.cmake", to="cmake/."},
@@ -7,29 +19,16 @@ static = [
   {from="cmake/Findcodecov.cmake", to="cmake/."},
   {from="cmake/FindGcov.cmake", to="cmake/."},
   {from="cmake/FindLcov.cmake", to="cmake/."},
-  {from="cmake/llvm-cov-wrapper.cmake", to="cmake/."},
+  {from="cmake/llvm-cov-wrapper", to="cmake/."},
   {from=".clang-format", to="."},
-  {from=".gitignore", to=".", onetime=true},
+  {from=".gitignore", to=".", mode="onetime"},
   {from=".github/*", to=".github/."},
   {from=".github/workflows/build-and-test.yml", to=".github/workflows/."},
   {from=".github/workflows/clang-tidy-check.yml", to=".github/workflows/."},
   {from=".github/workflows/doxygen-completeness-check.yml", to=".github/workflows/."},
-  {from="", to="include", onetime=true},
-  {from="", to="doc", onetime=true},
-  {from="CMakePresets.json", to="."}
-]
-template = [
-  {from="main_CMakeLists.txt.j2", to=".", oname="CMakeLists.txt", add_owner_copyright=true},
-  {from="LICENSE.txt", to=".", onetime=true, oname="LICENSE.txt", add_owner_copyright=true},
-  {from="README.md.j2", to=".", onetime=true, oname="README.md", add_owner_copyright=true},
-  {from="src/src_CMakeLists.txt.j2", to="src/.", oname="CMakeLists.txt", add_owner_copyright=true},
-  {from="vendor/vendor_CMakeLists.txt.j2", to="vendor/.", oname="CMakeLists.txt", add_owner_copyright=true},
-  {from="test/test_CMakeLists.txt.j2", to="test/.", oname="CMakeLists.txt", add_owner_copyright=true},
-  {from="Dockerfile.format.j2", to=".", oname="Dockerfile.format"},
-  {from="app/app_CMakeLists.txt.j2", to="app/.", oname="CMakeLists.txt", if="use_app", add_owner_copyright=true},
-  {from=".github/workflows/clang-format-check.yml.j2", to=".github/workflows/.", oname="clang-format-check.yml"},
-  {from="Taskfile.yml.j2", to=".", onetime=true, oname="Taskfile.yml", if="use_taskfile"},
-  {from=".clang-tidy.j2", to=".", oname=".clang-tidy"},
+  {from="", to="include", mode="onetime"},
+  {from="", to="doc", mode="onetime"},
+  {from="CMakePresets.json", to="."},
 ]
 [template-parameters]
 clang_format_version = {type="int", default=16}
@@ -70,18 +69,3 @@ git_url = "https://github.com/google/googletest.git"
 git_checkout = "main"
 add_to_cmake = false # already explicitly added
 link_library_spec = "GTest::gtest_main"
-[task.copyright]
-copy = """
-Copyright (c) {% if start_year is defined and start_year != year %}{{ start_year }} - {% endif %}{{ year }} Big Ladder Software, LLC.
-See the LICENSE.txt file for additional terms and conditions."""
-[update-strategies]
-toml = "dict"
-json = "dict"
-yaml = "dict"
-yml = "dict"
-txt = "text"
-csv = "text"
-md = "text"
-cmake = "text"
-format = "text"
-"" = "text"

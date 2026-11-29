@@ -9,8 +9,6 @@ dist/
 .ruff_cache/
 __pycache__/
 
-.vscode/
-
 .venv/
 venv/
 
@@ -19,3 +17,5 @@ venv/
 
 # TODO: mkdocs build files
 # TODO: sphinx build files
+
+.forge/backup/

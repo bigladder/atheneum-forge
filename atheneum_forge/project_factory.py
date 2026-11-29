@@ -23,10 +23,13 @@ from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
 from .engine import config as forge_config
 from .engine import files, merge, render, steps
+from .engine.file_types import file_type_for
+from .engine.manifest import FileDirective, load_manifest
 
 THIS_DIR = Path(__file__).resolve().parent
 DATA_DIR = (THIS_DIR / "languages").resolve()
 FORGE_CONFIG = "forge.toml"
+BACKUP_DIR = Path(".forge") / "backup"
 
 
 logger = logging.getLogger("forge")
@@ -84,13 +87,17 @@ class GeneratedProject(ABC):
         self.target_dir.mkdir(parents=True, exist_ok=True)
 
         path_manifest = self.source_data_dir / "manifest.toml"
-        self.manifest = forge_config.read_toml(path_manifest)
+        self.manifest = load_manifest(path_manifest)
         self.do_not_update: set[Path] = set()
 
         configuration_file = self.target_dir / FORGE_CONFIG
 
         # Set up the template environment with all the possible template-containing folders
-        template_files = files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"])
+        template_files = [
+            f
+            for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest.files)
+            if f.template
+        ]
         template_directories = [Path(__file__).parent] + [template.from_path.parent for template in template_files]
         self.environment = Environment(
             loader=FileSystemLoader(template_directories, encoding="utf-8"),
@@ -112,7 +119,9 @@ class GeneratedProject(ABC):
                     ]
                 )
         elif not configuration_file.exists() or force:  # Create or overwrite existing configuration
-            config_str = forge_config.create_config_toml(self.manifest, project_name)
+            config_str = forge_config.create_config_toml(
+                {"template-parameters": self.manifest.parameters, "deps": self.manifest.deps}, project_name
+            )
             with open(configuration_file, "w", encoding="utf-8") as fid:
                 fid.write(config_str)
             self._load_configuration(configuration_file)
@@ -148,19 +157,52 @@ class GeneratedProject(ABC):
         try:
             self.configuration = forge_config.merge_defaults_into_config(
                 forge_config.read_toml(configuration_file),
-                self.manifest["template-parameters"],
+                self.manifest.parameters,
                 files.list_files_in(self.target_dir),
             )
         except (TypeError, RuntimeError, FileNotFoundError) as err:
             raise RuntimeError(f"Error while processing {configuration_file}: {err}") from err
 
-    def _update_strategy(self, from_path: Path) -> str:
-        """Return the merge strategy for a source file, chosen by its last suffix listed in update-strategies."""
-        strategies = self.manifest["update-strategies"]
-        for suffix in reversed(from_path.suffixes):
-            if suffix.lstrip(".") in strategies:
-                return strategies[suffix.lstrip(".")]
-        return strategies.get("", "text")
+    def _wanted(self, directives: list[FileDirective]) -> list[FileDirective]:
+        """Return the directives whose condition parameter, if any, is true in the configuration."""
+        return [d for d in directives if d.condition is None or self.configuration[d.condition]]
+
+    def _generate_files(self, directives: list[FileDirective], dry_run: bool) -> list[str]:
+        """Generate the files of the wanted directives, rendering templates and copying other files."""
+        result: list[str] = []
+        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self._wanted(directives)):
+            if f.to_path.resolve() in self.do_not_update:
+                logger.info(f"{f.to_path} ignored as per configuration instructions.")
+                continue
+            copyright_text = (
+                render.render_copyright_string(self.environment, self.configuration, f.to_path)
+                if f.add_owner_copyright
+                else ""
+            )
+            result.append(
+                self._process_single_file(
+                    f.from_path,
+                    f.to_path,
+                    copyright_text,
+                    file_type_for(f.from_path).strategy,
+                    self.configuration if f.template else None,
+                    f.mode,
+                    dry_run,
+                )
+            )
+        return result
+
+    def _replace_managed_file(self, to_path: Path, contents: str) -> bool:
+        """Overwrite a managed file with contents, first backing up its differing content; return whether it changed."""
+        if render.read_text(to_path) == contents:
+            return False
+        backup = self.target_dir / BACKUP_DIR / to_path.relative_to(self.target_dir)
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(to_path, backup)
+        with open(to_path, "w", encoding="utf-8") as managed_file:
+            managed_file.write(contents)
+        logger.warning(f"Replaced managed file {to_path}; its previous content is in {backup}.")
+        return True
 
     def _process_single_file(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
         self,
@@ -169,7 +211,7 @@ class GeneratedProject(ABC):
         copyright_text: str,
         strategy: str,
         config: dict | None,
-        onetime: bool,
+        mode: str,
         dry_run: bool,
     ) -> str:
         """Process a single file from from_path to to_path: copy, update, render, or skip.
@@ -180,7 +222,7 @@ class GeneratedProject(ABC):
             copyright_text (str):
             stragety (str):
             config (dict | None): dict of parameters or None. If a dict, treat from_path as template.
-            onetime (bool): if True do not regenerate if to_path exists
+            mode (str): managed files are overwritten, merge files are merged, onetime files are only created
             dry_run (bool): if True, do a dry run. Don't actually update/generate.
 
         Returns:
@@ -188,7 +230,7 @@ class GeneratedProject(ABC):
         """
         prefix = None
         width = 20
-        if onetime and to_path.exists():
+        if mode == "onetime" and to_path.exists():
             prefix = f"{'SKIPPED (one-time)':<{width}}: "
             return f"{prefix}{to_path}"
         if not dry_run:  # noqa: PLR1702 too-many-nested-blocks
@@ -209,6 +251,11 @@ class GeneratedProject(ABC):
                     shutil.copyfile(from_path, to_path)
                     render.prepend_copyright_to_copy(to_path, copyright_text)
                     prefix = f"{'COPY':<{width}}: "
+                elif mode == "managed":
+                    replaced = self._replace_managed_file(
+                        to_path, render.with_copyright(render.read_text(from_path), copyright_text)
+                    )
+                    prefix = f"{'REPLACE' if replaced else 'UP-TO-DATE(file)':<{width}}: "
                 elif not filecmp.cmp(from_path, to_path):  # OUT OF DATE
                     merge.write_precursors_and_updated_file(strategy, from_path, to_path)
                     prefix = f"{'UPDATE':<{width}}: "
@@ -218,7 +265,10 @@ class GeneratedProject(ABC):
                 out = copyright_text + self.environment.get_template(from_path.name).render(config)
                 if not to_path.parent.exists():
                     to_path.parent.mkdir(parents=True, exist_ok=True)
-                if to_path.exists():
+                if to_path.exists() and mode == "managed":
+                    replaced = self._replace_managed_file(to_path, out)
+                    prefix = f"{'REPLACE' if replaced else 'UP-TO-DATE(file)':<{width}}: "
+                elif to_path.exists():
                     try:  # noqa: PLW0717
                         with open(to_path, "r", encoding="utf-8") as existing:  # TODO:  possible for 'existing'
                             if existing.read() == out:
@@ -274,7 +324,7 @@ class GeneratedProject(ABC):
 
     def _toml_value(self, parameter: str, value: str) -> str:
         """Format a requested value as TOML, converting it to the parameter's declared integer or boolean type."""
-        data_type = str(self.manifest["template-parameters"][parameter].get("type", "str"))
+        data_type = str(self.manifest.parameters[parameter].get("type", "str"))
         typed_value: str | int | bool = value
         if data_type.startswith("int"):
             typed_value = int(value)
@@ -288,13 +338,11 @@ class GeneratedProject(ABC):
         """
         configuration_changes: dict[str, str] = {}
         for key, value in edits.items():
-            if key in self.manifest["template-parameters"] and not self.manifest["template-parameters"][key].get(
-                "private"
-            ):
+            if key in self.manifest.parameters and not self.manifest.parameters[key].get("private"):
                 configuration_changes[key] = value
             else:
                 logger.info("Values may be assigned to the following items:")
-                logger.info(list(self.manifest["template-parameters"].keys()))
+                logger.info(list(self.manifest.parameters.keys()))
         forge_config_file: Path = self.target_dir / FORGE_CONFIG
         if not forge_config_file.is_file():
             logger.info(f"No configuration file at {forge_config_file}; nothing to edit.")
@@ -351,42 +399,7 @@ class GeneratedCPP(GeneratedProject):
         """_summary_"""
         result: list[str] = []
         self._check_directories(project_path)
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
-            if f.to_path.resolve() not in self.do_not_update:
-                update_type = self._update_strategy(f.from_path)
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path, f.to_path, copyright_text, update_type, self.configuration, f.onetime, dry_run
-                    )
-                )
-            else:
-                logger.info(f"{f.to_path} ignored as per configuration instructions.")
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        self._update_strategy(f.from_path),
-                        None,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
-            else:
-                logger.info(f"{f.to_path} ignored as per configuration instructions.")
-
+        result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
 
     @override
@@ -445,56 +458,21 @@ class GeneratedPython(GeneratedProject):
         for f in files.collect_source_files(
             self.source_data_dir,
             self.target_dir,
-            [{"from": "", "to": f"{underscore(self.configuration['project_name'])}"}],
+            [FileDirective(source="", to=underscore(self.configuration["project_name"]))],
         ):
             result.append(
                 self._process_single_file(
                     f.from_path,
                     f.to_path,
                     "",
-                    self._update_strategy(f.from_path),
+                    file_type_for(f.from_path).strategy,
                     None,
-                    f.onetime,
+                    f.mode,
                     dry_run,
                 )
             )
         # TODO: Add __init__.py under project directory
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["static"]):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        self._update_strategy(f.from_path),
-                        None,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
-        for f in files.collect_source_files(self.source_data_dir, self.target_dir, self.manifest["template"]):
-            if f.to_path.resolve() not in self.do_not_update:
-                copyright_text = (
-                    render.render_copyright_string(self.environment, self.configuration, f.to_path)
-                    if f.add_owner_copyright
-                    else ""
-                )
-                result.append(
-                    self._process_single_file(
-                        f.from_path,
-                        f.to_path,
-                        copyright_text,
-                        self._update_strategy(f.from_path),
-                        self.configuration,
-                        f.onetime,
-                        dry_run,
-                    )
-                )
+        result.extend(self._generate_files(self.manifest.files, dry_run))
         return result
 
     @override

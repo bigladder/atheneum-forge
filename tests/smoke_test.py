@@ -32,7 +32,8 @@ for data_file in (
     langs / "cpp" / "manifest.toml",
     langs / "cpp" / "main_CMakeLists.txt.j2",
     langs / "python" / "manifest.toml",
-    langs / "python" / "pyproject.toml",
+    langs / "python" / "pyproject.toml.j2",
+    importlib.resources.files("atheneum_forge") / "file-types.toml",
 ):
     assert data_file.is_file(), f"missing bundled data file: {data_file}"
 

@@ -286,3 +286,10 @@ int main(void) {
     actual = cpp_file.read_text(encoding="utf-8")
     expected = file_content
     assert actual == expected
+
+
+def test_template_marker_and_output_name():
+    assert files.is_template(Path("README.md.j2"))
+    assert files.output_name(Path("README.md.j2")) == "README.md"
+    assert not files.is_template(Path("LICENSE.txt"))
+    assert files.output_name(Path("LICENSE.txt")) == "LICENSE.txt"

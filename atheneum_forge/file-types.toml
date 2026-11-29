@@ -1,0 +1,32 @@
+# Merge strategy and line-comment characters for each file suffix, shared by every layer.
+# A file uses the entry for the last of its suffixes that has one; the "" entry applies otherwise
+# and supplies any value that a suffix entry leaves out.
+[""]
+strategy = "text"
+comment = "#"
+
+# Suffixes that use the default values.
+[cmake]
+[csv]
+[format]
+[md]
+[py]
+[txt]
+
+[cpp]
+comment = "//"
+
+[h]
+comment = "//"
+
+[json]
+strategy = "dict"
+
+[toml]
+strategy = "dict"
+
+[yaml]
+strategy = "dict"
+
+[yml]
+strategy = "dict"

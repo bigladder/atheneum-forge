@@ -113,6 +113,35 @@ def test_rerun_leaves_skipped_file_untouched(tmp_path):
     assert clang_tidy.read_text(encoding="utf-8") == "Checks: '-*'\n"
 
 
+def test_file_with_condition_follows_its_setting(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    assert not (project_dir / "app" / "CMakeLists.txt").exists()
+    config_file = project_dir / "forge.toml"
+    config_file.write_text(
+        config_file.read_text(encoding="utf-8").replace("# use_app = false", "use_app = true"), encoding="utf-8"
+    )
+
+    _rerun_cpp(project_dir)
+
+    assert (project_dir / "app" / "CMakeLists.txt").exists()
+
+
+def test_rerun_replaces_edited_managed_file_and_keeps_backup(tmp_path):
+    project_dir = tmp_path / "demo"
+    _generate_cpp(project_dir)
+    dockerfile = project_dir / "Dockerfile.format"
+    generated = dockerfile.read_text(encoding="utf-8")
+    dockerfile.write_text(generated + "# local edit\n", encoding="utf-8")
+
+    results = _rerun_cpp(project_dir)
+
+    assert dockerfile.read_text(encoding="utf-8") == generated
+    backup = project_dir / ".forge" / "backup" / "Dockerfile.format"
+    assert backup.read_text(encoding="utf-8") == generated + "# local edit\n"
+    assert [r for r in _changed_entries(results) if r.startswith("REPLACE")]
+
+
 def test_rerun_with_unchanged_config_changes_nothing(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)
@@ -124,7 +153,6 @@ def test_rerun_with_unchanged_config_changes_nothing(tmp_path):
     assert _tree_fingerprint(project_dir) == before
 
 
-@pytest.mark.xfail(strict=True, reason="Text merge only adds lines, so an edited setting leaves its old line behind")
 def test_rerun_after_config_edit_replaces_setting(tmp_path):
     project_dir = tmp_path / "demo"
     _generate_cpp(project_dir)

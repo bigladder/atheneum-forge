@@ -1,17 +1,14 @@
-static = [
-  {from="", to="test", onetime=true},
-  {from=".gitignore", to=".", onetime=true},
+manifest_version = 1
+files = [
+  {from="", to="test", mode="onetime"},
+  {from=".gitignore", to=".", mode="onetime"},
   {from=".github/workflows/*", to=".github/workflows/."},
   {from=".vscode/*", to=".vscode/."},
   {from=".python-version", to="."},
   {from=".pre-commit-config.yaml", to="."},
-]
-template = [
-  {from="pyproject.toml", to="."},
-  {from="LICENSE.txt", to=".", onetime=true, add_owner_copyright=true},
-  {from="README.md", to=".", onetime=true},
-  {from="Dockerfile.format", to="."},
-  {from="Taskfile.yml", to=".", onetime=true, if="use_taskfile"},
+  {from="pyproject.toml.j2", to="."},
+  {from="LICENSE.txt", to=".", mode="onetime", add_owner_copyright=true},
+  {from="README.md.j2", to=".", mode="onetime"},
 ]
 [template-parameters]
 project_type = {type="str", default="python", required=true}
@@ -24,18 +21,3 @@ version_patch = {type="int:>=0", default=0}
 name_of_copyright_holder = {type="str", default = "Big Ladder Software"}
 contact_email = {type="str", default = "info@bigladdersoftware.com"}
 SPDX_license_name = {type="str", default = "BSD-3-Clause"}
-[[deps]]
-[task.copyright]
-copy = """
-Copyright (c) {% if start_year is defined and start_year != year %}{{ start_year }} - {% endif %}{{ year }} Big Ladder Software, LLC.
-See the LICENSE.txt file for additional terms and conditions."""
-[update-strategies]
-toml = "dict"
-json = "dict"
-yaml = "dict"
-yml = "dict"
-txt = "text"
-csv = "text"
-md = "text"
-format = "text"
-"" = "text"

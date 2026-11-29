@@ -68,11 +68,18 @@ Files within the folder structure that must be customized (e.g. with the project
 
 **manifest.toml**: provides parameters and indications of how files in the template repository should be used
 
-The manifest is a complete description of every file that comprises a project scaffold. Its sections are:
-* _static_: a list of files or directories to be copied directly
-* _template_: a list of files that will be modified before copying
+The manifest is a complete description of every file that comprises a project scaffold. It is validated when it is loaded, and errors name the manifest file and the key. Its sections are:
+* _manifest_version_: the version of the manifest format, currently 1
+* _files_: a list of files or directories to generate. Each entry names a source path (`from`, which may end in a glob) and a target directory (`to`). A source whose name ends in `.j2` is rendered as a Jinja template and loses the `.j2` suffix; other files are copied. Optional keys are `oname` (a different output name), `mode` (who owns the generated file, described below), `add_owner_copyright` (prepend the copyright header), and `if` (the name of a bool parameter that must be true for the file to be generated).
 * _template-parameters_: a list of substitution parameters for the templates
 * _deps_: a set of dictionaries describing submodule dependencies
+
+The `mode` of a file sets what happens when forge runs again on an existing project:
+* `merge` (the default): new content is merged into the existing file with the merge strategy for its file type, and the previous versions are left beside it as `.ours` and `.theirs` files.
+* `managed`: forge owns the file and overwrites it. If the existing content differs, it is first copied to _.forge/backup/_ in the project.
+* `onetime`: the file is created once and then belongs to the project; forge never changes it again.
+
+The merge strategy and the line-comment characters for each file suffix are shared by every language, in _atheneum_forge/file-types.toml_.
 
 
 TODO: Format of manifest, to/from options, extra keywords

@@ -128,7 +128,11 @@ def merge_defaults_into_config(config: dict, manifest_defaults: dict, target_fil
                 type_error = f"Type mismatch in attribute {p}\n... expected type: {data_type}\n... actual value : {v!r}"
                 if data_type.startswith("str") and not isinstance(v, str):
                     raise TypeError(type_error)
-                if data_type.startswith("int") and not isinstance(v, int):
+                if data_type.startswith("int") and (not isinstance(v, int) or isinstance(v, bool)):
+                    raise TypeError(type_error)
+                if data_type == "int:>=0" and v < 0:
+                    raise TypeError(type_error)
+                if data_type == "bool" and not isinstance(v, bool):
                     raise TypeError(type_error)
                 if data_type.startswith("enum"):
                     if not isinstance(v, str):

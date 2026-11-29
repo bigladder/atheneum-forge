@@ -7,6 +7,8 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 
+from .manifest import FileDirective
+
 log = logging.getLogger("forge")
 
 RECOGNIZED_SRC_DIRS = {"src", "include", "test", "app"}
@@ -29,32 +31,47 @@ def build_path(starting_dir: Path, path_str: str) -> dict:
     return {"path": result, "glob": None if not glob else glob}
 
 
+TEMPLATE_SUFFIX = ".j2"
+
+
 @dataclass
 class ProjectFile:
+    """A source file or directory and the project path it generates; `template` marks a Jinja template."""
+
     from_path: Path
     to_path: Path
-    onetime: bool
+    mode: str
     add_owner_copyright: bool
+    template: bool = False
 
 
-def collect_source_files(source_directory: Path, target_directory: Path, file_directives: list) -> list[ProjectFile]:
-    """Collect project files and folders; process them through generation engine.
+def is_template(source_path: Path) -> bool:
+    """Return whether a source path names a Jinja template, which is marked by the .j2 suffix."""
+    return source_path.suffix == TEMPLATE_SUFFIX
+
+
+def output_name(source_path: Path) -> str:
+    """Return the generated file name for a source file: a template's name loses its .j2 suffix."""
+    return source_path.stem if is_template(source_path) else source_path.name
+
+
+def collect_source_files(
+    source_directory: Path, target_directory: Path, file_directives: list[FileDirective]
+) -> list[ProjectFile]:
+    """Expand file directives into source and target file pairs, creating the target directories.
 
     Args:
-        source_directory (Path):
-        tgt_dir (Path):
-        file_paths (list): [{"from": "path", "to": "path"},...]
-        config (None | dict): if a dict, try to render file as a template; else copy
-        dry_run (bool): If true, treat as a dry-run
-        status_list (List[str]): keeps a list of which actions were taken
+        source_directory (Path): the layer directory that directive sources are relative to
+        target_directory (Path): the project directory that directive targets are relative to
+        file_directives (list[FileDirective]): validated manifest file directives
     """
     project_files: list[ProjectFile] = []
 
     for f in file_directives:
-        onetime = f.get("onetime", False)
-        add_owner_copyright = f.get("add_owner_copyright", False)
+        mode = f.mode
+        add_owner_copyright = f.add_owner_copyright
 
-        to_path_with_glob = build_path(target_directory, f["to"])
+        to_path_with_glob = build_path(target_directory, f.to)
         if to_path_with_glob["glob"] is not None:  # TODO: Errors in the manifest shouldn't read out to the user!
             log.error("Glob not allowed in 'to' path. Path must be directory or file.")
             log.error(f"... 'to' path  : {to_path_with_glob['path']}")
@@ -66,20 +83,20 @@ def collect_source_files(source_directory: Path, target_directory: Path, file_di
         else:
             to_path.parent.mkdir(parents=True, exist_ok=True)
 
-        from_path_with_glob = build_path(source_directory, f["from"])
+        from_path_with_glob = build_path(source_directory, f.source)
         from_path = from_path_with_glob["path"]
         if from_path_with_glob["glob"] is None:
             if from_path.is_dir():
                 # Directory name (no name -> source dir) in the "from" field is unused;
                 # "to" path will be resolved/created # TODO: What if to_path is "bad" / not a dir?
                 to_name = to_path
-            elif "oname" in f:
+            elif f.oname is not None:
                 # Single file output, new name
-                to_name = to_path / f["oname"]
+                to_name = to_path / f.oname
             else:
                 # Single file output, same name
-                to_name = to_path / from_path.name
-            project_files.append(ProjectFile(from_path, to_name, onetime, add_owner_copyright))
+                to_name = to_path / output_name(from_path)
+            project_files.append(ProjectFile(from_path, to_name, mode, add_owner_copyright, is_template(from_path)))
         else:
             if not to_path.exists():
                 to_path.mkdir(parents=True, exist_ok=True)
@@ -87,7 +104,9 @@ def collect_source_files(source_directory: Path, target_directory: Path, file_di
             for fpath in from_path.glob(glob):
                 if fpath.is_dir():
                     continue
-                project_files.append(ProjectFile(fpath, to_path / fpath.name, onetime, add_owner_copyright))
+                project_files.append(
+                    ProjectFile(fpath, to_path / output_name(fpath), mode, add_owner_copyright, is_template(fpath))
+                )
     return project_files
 
 
